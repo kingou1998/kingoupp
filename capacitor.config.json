@@ -1,0 +1,8 @@
+{
+  "appId": "com.smartpallet.mobile",
+  "appName": "掌上智能码垛",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  }
+}
