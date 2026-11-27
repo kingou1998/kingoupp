@@ -1,0 +1,2277 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F172A" />
+  <title>掌上智能码垛 · Smart Pallet Mobile</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS (.xlsx / .xls / .csv) -->
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+  <!-- html5-qrcode (移动浏览器摄像头扫码) -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <!-- Three.js r128 (按需初始化，关闭即释放显存) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background-color: #cbd5e1;
+      color: #0F172A;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    .font-mono-num {
+      font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* 隐藏横向滚动条 */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+    /* 底部安全区适配 */
+    .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+    /* 扫描框动画线 */
+    @keyframes scanline {
+      0% { transform: translateY(0); opacity: 0.9; }
+      50% { transform: translateY(180px); opacity: 1; }
+      100% { transform: translateY(0); opacity: 0.9; }
+    }
+    .animate-scanline {
+      animation: scanline 2.2s ease-in-out infinite;
+    }
+
+    /* html5-qrcode 视频铺满 */
+    #qr-reader video {
+      width: 100% !important;
+      height: 100% !important;
+      object-fit: cover !important;
+      border-radius: 1rem;
+    }
+    #qr-reader__dashboard_section, #qr-reader__header_message { display: none !important; }
+  </style>
+</head>
+<body class="min-h-screen flex justify-center bg-slate-300/80 sm:py-4">
+
+  <!-- 移动应用主容器：桌面端居中 430px 手机视口，移动端 100% 全宽 -->
+  <div id="app-shell" class="w-full sm:max-w-[430px] min-h-screen sm:min-h-[820px] sm:max-h-[92vh] bg-[#F1F5F9] sm:rounded-[2rem] sm:shadow-2xl sm:border sm:border-slate-300/80 flex flex-col relative overflow-hidden">
+
+    <!-- 全局 Toast 容器 (替代 alert) -->
+    <div id="toast-container" class="fixed sm:absolute top-16 left-1/2 -translate-x-1/2 z-[80] w-[90%] max-w-[390px] flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- 隐藏 Excel 文件选择器 -->
+    <input id="sku-excel-input" type="file" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleExcelImport(event)" />
+
+    <!-- ================= 顶部深蓝导航栏 ================= -->
+    <header class="bg-[#0F172A] text-white px-4 pt-3.5 pb-3 shrink-0 z-20 shadow-md">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center shadow-lg shadow-blue-600/30 shrink-0">
+            <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 7.5l-9-5.25L3 7.5m18 0l-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="text-base font-extrabold tracking-tight leading-tight">掌上智能码垛</h1>
+            <p class="text-[11px] text-slate-400 leading-tight mt-0.5">Smart Pallet Mobile · 离线扫码版</p>
+          </div>
+        </div>
+        <span id="env-pill-top" class="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-slate-800 text-sky-300 border border-slate-700">
+          离线就绪
+        </span>
+      </div>
+    </header>
+
+    <!-- ================= 主内容滚动区 ================= -->
+    <main id="main-scroll" class="flex-1 overflow-y-auto pb-24">
+
+      <!-- ================================================================= -->
+      <!-- TAB 1: 📷 扫码码垛 (核心作业流)                                    -->
+      <!-- ================================================================= -->
+      <section id="view-scan" class="p-3.5 space-y-3.5">
+
+        <!-- 1. 顶部托盘状态条 (点击直达设置) -->
+        <button onclick="switchTab('settings')" class="w-full bg-white rounded-2xl px-3.5 py-2.5 border border-slate-200/90 shadow-xs flex items-center justify-between active:scale-[0.99] transition text-left">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+            <span id="top-pallet-summary" class="text-xs font-bold text-slate-700 font-mono-num truncate">
+              1200×1000mm · 限高1600mm · 扣托盘150mm
+            </span>
+          </div>
+          <span class="text-[11px] font-semibold text-blue-600 shrink-0 ml-2">修改 ›</span>
+        </button>
+
+        <!-- 2. 步骤一：摄像头扫码与料号检索 -->
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <span class="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] flex items-center justify-center font-bold">1</span>
+              扫描商品条码 / 搜索料号
+            </span>
+            <span id="scan-db-count" class="text-[11px] text-slate-400 font-mono-num">本地库 8 品</span>
+          </div>
+
+          <!-- 超大主操作按钮：开启摄像头扫码 -->
+          <button onclick="startBarcodeScan()" class="w-full h-14 rounded-2xl bg-[#2563EB] hover:bg-blue-700 active:scale-[0.98] text-white font-extrabold text-base shadow-lg shadow-blue-600/25 flex items-center justify-center gap-2.5 transition">
+            <span class="text-xl">📷</span>
+            <span>开启摄像头扫码</span>
+          </button>
+
+          <!-- 快速模拟扫码条 (方便无摄像头/桌面预览立即测试) -->
+          <div class="space-y-1.5">
+            <div class="text-[11px] font-semibold text-slate-500 flex items-center justify-between">
+              <span>⚡ 快速模拟扫码 (演示测试)：</span>
+              <span class="text-[10px] text-slate-400">左滑更多 →</span>
+            </div>
+            <div id="sim-scan-chips" class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+              <!-- 动态渲染 4 个预置条码 + 1 个未知条码测试 -->
+            </div>
+          </div>
+
+          <!-- 手动输入条码 / 料号搜索框 + 下拉联想 -->
+          <div class="relative">
+            <div class="flex gap-2">
+              <div class="relative flex-1">
+                <input id="manual-scan-input" type="text" placeholder="输入条码 / 料号 / 品名搜索..."
+                       oninput="handleSearchInput()"
+                       onkeydown="if(event.key==='Enter'){ event.preventDefault(); submitManualLookup(); }"
+                       class="w-full h-12 bg-slate-50 border border-slate-300 rounded-xl pl-3.5 pr-9 text-sm font-medium text-slate-900 placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:bg-white transition" />
+                <button id="clear-search-btn" onclick="clearManualInput()" class="hidden absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-slate-200 text-slate-600 text-xs flex items-center justify-center">✕</button>
+              </div>
+              <button onclick="submitManualLookup()" class="h-12 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-95 text-white text-sm font-bold shrink-0 transition">
+                添加
+              </button>
+            </div>
+            <!-- 自动联想下拉菜单 -->
+            <div id="search-dropdown" class="hidden absolute left-0 right-0 top-[52px] z-30 bg-white border border-slate-200 rounded-2xl shadow-xl max-h-56 overflow-y-auto divide-y divide-slate-100"></div>
+          </div>
+        </div>
+
+        <!-- 3. 步骤二：待码垛队列与件数输入 -->
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+              <span class="w-5 h-5 rounded-full bg-blue-600 text-white text-[11px] flex items-center justify-center font-bold">2</span>
+              待码货物清单与件数
+            </span>
+            <span id="queue-mode-tag" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">
+              等待扫码
+            </span>
+          </div>
+
+          <div id="task-queue-list" class="space-y-2.5">
+            <!-- 动态渲染已扫货物卡片 -->
+          </div>
+
+          <!-- 确认生成 & 清空重扫 -->
+          <div class="pt-1 flex gap-2">
+            <button onclick="clearTaskQueue()" class="h-12 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-95 text-slate-700 font-bold text-sm shrink-0 transition">
+              清空重扫
+            </button>
+            <button id="confirm-calc-btn" onclick="calculateOptimalPallet()" class="flex-1 h-12 rounded-xl bg-[#059669] hover:bg-emerald-700 active:scale-[0.98] text-white font-extrabold text-sm shadow-md shadow-emerald-600/20 flex items-center justify-center gap-1.5 transition">
+              <span>✅</span>
+              <span>确认生成最优码垛方案</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4. 步骤三：最优码垛结果区 (点击确认后平滑展示) -->
+        <div id="result-section" class="hidden space-y-3.5">
+
+          <!-- 结论 Hero 卡片 -->
+          <div class="bg-white rounded-2xl p-4 border-2 border-blue-500/30 shadow-md space-y-3.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-5 h-5 rounded-full bg-emerald-600 text-white text-[11px] flex items-center justify-center font-bold shrink-0">3</span>
+                <h2 id="res-algo-title" class="text-sm font-extrabold text-slate-900 truncate">最优码垛方案</h2>
+              </div>
+              <span id="res-grade-badge" class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 shrink-0">
+                S级稳固
+              </span>
+            </div>
+
+            <!-- 智能数量 / 溢出分托诊断横幅 -->
+            <div id="res-diagnosis-banner" class="rounded-xl p-3 text-xs font-bold leading-relaxed border">
+              <!-- 动态渲染琥珀色超载提示或翠绿色满装余量提示 -->
+            </div>
+
+            <!-- 6大核心指标网格 (大字高对比) -->
+            <div class="grid grid-cols-3 gap-2">
+              <div class="bg-blue-50/80 border border-blue-100 rounded-xl p-2.5 text-center">
+                <div class="text-[11px] font-semibold text-blue-700">本托可码</div>
+                <div class="mt-0.5 flex items-baseline justify-center gap-0.5">
+                  <span id="kpi-boxes" class="text-2xl font-extrabold text-blue-700 font-mono-num">0</span>
+                  <span class="text-[11px] font-bold text-blue-600">箱</span>
+                </div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 text-center">
+                <div id="kpi-perlayer-label" class="text-[11px] font-semibold text-slate-500">每层箱数</div>
+                <div class="mt-0.5 flex items-baseline justify-center gap-0.5">
+                  <span id="kpi-perlayer" class="text-2xl font-extrabold text-slate-900 font-mono-num">0</span>
+                  <span class="text-[11px] font-bold text-slate-500">箱</span>
+                </div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2.5 text-center">
+                <div class="text-[11px] font-semibold text-slate-500">总层数</div>
+                <div class="mt-0.5 flex items-baseline justify-center gap-0.5">
+                  <span id="kpi-layers" class="text-2xl font-extrabold text-slate-900 font-mono-num">0</span>
+                  <span class="text-[11px] font-bold text-slate-500">层</span>
+                </div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+                <div class="text-[10px] font-semibold text-slate-500">实际堆高</div>
+                <div id="kpi-height" class="text-sm font-extrabold text-slate-800 font-mono-num mt-0.5">0 mm</div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+                <div class="text-[10px] font-semibold text-slate-500">体积利用率</div>
+                <div id="kpi-vol" class="text-sm font-extrabold text-emerald-600 font-mono-num mt-0.5">0.0%</div>
+              </div>
+              <div class="bg-slate-50 border border-slate-200/80 rounded-xl p-2 text-center">
+                <div class="text-[10px] font-semibold text-slate-500">本托总重</div>
+                <div id="kpi-weight" class="text-sm font-extrabold text-slate-800 font-mono-num mt-0.5">0 kg</div>
+              </div>
+            </div>
+
+            <!-- 现场操作工大白话指引卡片 -->
+            <div class="bg-slate-900 text-slate-100 rounded-xl p-3 space-y-1">
+              <div class="text-[11px] font-bold text-sky-400 flex items-center gap-1">
+                <span>👷</span> 现场码垛操作指引
+              </div>
+              <p id="res-worker-guide" class="text-xs leading-relaxed text-slate-200"></p>
+            </div>
+
+            <!-- 单品模式：策略横向快速切换对比 (五块 / 风车 / 直码) -->
+            <div id="res-algo-compare" class="hidden space-y-1.5">
+              <div class="text-[11px] font-semibold text-slate-500">切换对比其它排布方式：</div>
+              <div id="res-algo-pills" class="grid grid-cols-3 gap-1.5"></div>
+            </div>
+          </div>
+
+          <!-- 2D 轻量级逐层施工蓝图 (默认展示，0延迟不发热) -->
+          <div class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-xs space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="text-sm font-extrabold text-slate-800 flex items-center gap-1.5">
+                <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
+                2D 俯视排布施工图
+              </h3>
+              <span class="text-[10px] font-mono-num text-rose-600 font-semibold flex items-center gap-1">
+                <span class="inline-block w-2 h-2 rounded-full bg-rose-600"></span> 红十字=重心
+              </span>
+            </div>
+
+            <!-- 层切换胶囊按钮 -->
+            <div id="bp-layer-pills" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
+
+            <!-- HTML5 Canvas 容器 -->
+            <div class="w-full aspect-[1.22/1] bg-slate-50 rounded-xl border border-slate-200 overflow-hidden relative">
+              <canvas id="blueprint-canvas" class="w-full h-full block"></canvas>
+            </div>
+
+            <!-- 料号图例 (多品混装时显示) -->
+            <div id="bp-sku-legend" class="hidden flex flex-wrap gap-1.5 pt-0.5"></div>
+
+            <!-- 按需打开 3D 立体视图大按钮 -->
+            <button onclick="open3DModal()" class="w-full h-12 rounded-xl bg-slate-900 hover:bg-slate-800 active:scale-[0.98] text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition">
+              <span class="text-base">🧊</span>
+              <span>查看 3D 立体码垛图 (按需加载)</span>
+            </button>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ================================================================= -->
+      <!-- TAB 2: 📦 料号库 (本地离线主数据管理)                               -->
+      <!-- ================================================================= -->
+      <section id="view-db" class="hidden p-3.5 space-y-3.5">
+
+        <!-- 顶部工具操作区 -->
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200/90 shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-sm font-extrabold text-slate-900">本地离线料号主数据库</h2>
+              <p class="text-[11px] text-slate-500 mt-0.5">数据保存在本机存储，断网扫码毫秒级匹配</p>
+            </div>
+            <span id="db-total-badge" class="text-xs font-extrabold font-mono-num px-2.5 py-1 rounded-xl bg-blue-50 text-blue-700 border border-blue-100">
+              8 条
+            </span>
+          </div>
+
+          <!-- Excel 导入模式选择 -->
+          <div class="flex items-center justify-between bg-slate-50 rounded-xl px-3 py-2 text-xs border border-slate-200/70">
+            <span class="font-semibold text-slate-600">Excel 导入方式：</span>
+            <div class="flex items-center gap-3">
+              <label class="flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                <input type="radio" name="excel-mode" value="merge" checked class="accent-blue-600 w-4 h-4" /> 合并更新
+              </label>
+              <label class="flex items-center gap-1.5 font-medium text-slate-700 cursor-pointer">
+                <input type="radio" name="excel-mode" value="replace" class="accent-blue-600 w-4 h-4" /> 覆盖全库
+              </label>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="document.getElementById('sku-excel-input').click()" class="h-12 rounded-xl bg-[#2563EB] hover:bg-blue-700 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
+              <span>📥</span> 导入 Excel (.xlsx)
+            </button>
+            <button onclick="openSkuModal('add')" class="h-12 rounded-xl bg-[#059669] hover:bg-emerald-700 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
+              <span>＋</span> 手动新增料号
+            </button>
+          </div>
+
+          <button onclick="downloadSkuTemplate()" class="w-full h-11 rounded-xl bg-slate-100 hover:bg-slate-200 active:scale-[0.99] text-slate-700 font-bold text-xs flex items-center justify-center gap-1.5 transition">
+            <span>📄</span> 下载标准 Excel 模板 (.xlsx)
+          </button>
+        </div>
+
+        <!-- 搜索与料号列表 -->
+        <div class="space-y-2.5">
+          <div class="relative">
+            <input id="db-search-input" type="text" placeholder="搜索条码、料号或商品名称..." oninput="renderDbList()"
+                   class="w-full h-12 bg-white border border-slate-200 rounded-2xl pl-10 pr-4 text-sm font-medium text-slate-900 placeholder-slate-400 shadow-xs focus:outline-none focus:border-blue-600" />
+            <svg class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
+            </svg>
+          </div>
+
+          <div id="db-sku-list" class="space-y-2">
+            <!-- 动态渲染全部料号 -->
+          </div>
+        </div>
+      </section>
+
+      <!-- ================================================================= -->
+      <!-- TAB 3: ⚙️ 托盘设置 (规格、限高、旋转与运行环境)                     -->
+      <!-- ================================================================= -->
+      <section id="view-settings" class="hidden p-3.5 space-y-3.5">
+
+        <!-- 托盘尺寸预设 -->
+        <div class="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-3.5">
+          <h2 class="text-sm font-extrabold text-slate-900">托盘尺寸预设</h2>
+          <div class="grid grid-cols-2 gap-2" id="pallet-preset-btns">
+            <button data-p="std" onclick="applyPalletPreset('std')" class="p-preset-btn h-12 rounded-xl border-2 text-xs font-bold transition">标准 1200×1000</button>
+            <button data-p="jp" onclick="applyPalletPreset('jp')" class="p-preset-btn h-12 rounded-xl border-2 text-xs font-bold transition">日标 1100×1100</button>
+            <button data-p="eu" onclick="applyPalletPreset('eu')" class="p-preset-btn h-12 rounded-xl border-2 text-xs font-bold transition">欧标 1200×800</button>
+            <button data-p="custom" onclick="applyPalletPreset('custom')" class="p-preset-btn h-12 rounded-xl border-2 text-xs font-bold transition">自定义尺寸</button>
+          </div>
+
+          <!-- 长宽高输入 -->
+          <div class="grid grid-cols-3 gap-2.5 pt-1">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">托盘长 (mm)</label>
+              <input id="set-l" type="number" min="500" max="2500" onchange="saveSettingsFromUI(true)" class="w-full h-12 bg-slate-50 border border-slate-300 rounded-xl px-3 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">托盘宽 (mm)</label>
+              <input id="set-w" type="number" min="500" max="2500" onchange="saveSettingsFromUI(true)" class="w-full h-12 bg-slate-50 border border-slate-300 rounded-xl px-3 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-500 mb-1">总限高 (mm)</label>
+              <input id="set-maxh" type="number" min="400" max="3000" onchange="saveSettingsFromUI(false)" class="w-full h-12 bg-slate-50 border border-slate-300 rounded-xl px-3 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+          </div>
+
+          <!-- 扣除托盘板厚开关 -->
+          <div class="flex items-center justify-between bg-slate-50 rounded-xl p-3 border border-slate-200/80">
+            <div>
+              <div class="text-xs font-bold text-slate-800">扣除托盘自身厚度 (150mm)</div>
+              <div id="set-net-h-tip" class="text-[11px] text-blue-600 font-mono-num font-semibold mt-0.5">当前可用净堆高：1450 mm</div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer">
+              <input id="set-deduct" type="checkbox" onchange="saveSettingsFromUI(false)" class="sr-only peer" />
+              <div class="w-12 h-7 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-blue-600"></div>
+            </label>
+          </div>
+        </div>
+
+        <!-- 载重与摆放规则 -->
+        <div class="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-3.5">
+          <h2 class="text-sm font-extrabold text-slate-900">载重与码放约束</h2>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">单托最大载重上限 (kg)</label>
+            <input id="set-maxw" type="number" min="100" max="5000" step="50" onchange="saveSettingsFromUI(false)" class="w-full h-12 bg-slate-50 border border-slate-300 rounded-xl px-3.5 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+
+          <div class="flex items-center justify-between bg-slate-50 rounded-xl p-3 border border-slate-200/80">
+            <div class="pr-2">
+              <div class="text-xs font-bold text-slate-800">允许六向自由旋转 (侧放/倒放)</div>
+              <div class="text-[11px] text-slate-500 mt-0.5">关闭则严格保持外箱箭头向上 (仅 0°/90°)</div>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input id="set-6way" type="checkbox" onchange="saveSettingsFromUI(false)" class="sr-only peer" />
+              <div class="w-12 h-7 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-6 after:w-6 after:transition-all peer-checked:bg-blue-600"></div>
+            </label>
+          </div>
+        </div>
+
+        <!-- 运行环境与数据重置 -->
+        <div class="bg-white rounded-2xl p-4 border border-slate-200/90 shadow-xs space-y-3">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-700">当前运行环境</span>
+            <span id="runtime-env-badge" class="text-[11px] font-bold px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 border border-blue-200">
+              运行环境：移动浏览器预览模式
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-500 leading-relaxed">
+            本页面已内置 Capacitor 原生插件探测逻辑。通过 Capacitor 打包为 Android APK 后，扫码按钮将自动优先调用原生 Google ML Kit 高速扫码引擎。
+          </p>
+          <button onclick="askResetDemoData()" class="w-full h-12 rounded-xl bg-rose-50 hover:bg-rose-100 active:scale-[0.99] text-rose-700 border border-rose-200 font-bold text-xs transition">
+            🔄 重置默认演示料号库与设置
+          </button>
+        </div>
+
+      </section>
+    </main>
+
+    <!-- ================= 底部固定 3 标签导航栏 ================= -->
+    <nav class="sticky bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-2 pt-1.5 pb-2 pb-safe z-30 shadow-[0_-4px_16px_rgba(15,23,42,0.06)]">
+      <div class="grid grid-cols-3 gap-1">
+        <button id="nav-scan" onclick="switchTab('scan')" class="h-13 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-blue-600 bg-blue-50/70 font-extrabold">
+          <span class="text-lg leading-none">📷</span>
+          <span class="text-[11px]">扫码码垛</span>
+        </button>
+        <button id="nav-db" onclick="switchTab('db')" class="h-13 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-slate-500 font-semibold">
+          <span class="text-lg leading-none">📦</span>
+          <span class="text-[11px]">料号库</span>
+        </button>
+        <button id="nav-settings" onclick="switchTab('settings')" class="h-13 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-slate-500 font-semibold">
+          <span class="text-lg leading-none">⚙️</span>
+          <span class="text-[11px]">托盘设置</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- ================================================================= -->
+    <!-- 弹窗 1：摄像头扫码取景器 (html5-qrcode)                             -->
+    <!-- ================================================================= -->
+    <div id="camera-modal" class="hidden fixed sm:absolute inset-0 z-50 bg-slate-950/95 flex flex-col">
+      <div class="px-4 py-3.5 flex items-center justify-between text-white border-b border-slate-800">
+        <div>
+          <h3 class="text-sm font-extrabold">扫描货物条码 / 二维码</h3>
+          <p class="text-[11px] text-slate-400">支持 EAN-13、Code128、QR Code</p>
+        </div>
+        <button onclick="closeCameraScanner()" class="h-10 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-white">取消</button>
+      </div>
+
+      <div class="flex-1 flex flex-col items-center justify-center p-4 relative">
+        <div class="w-full max-w-[340px] aspect-square rounded-2xl overflow-hidden bg-black border-2 border-blue-500/60 relative shadow-2xl">
+          <div id="qr-reader" class="w-full h-full"></div>
+          <!-- 视觉瞄准框与扫描线 -->
+          <div class="pointer-events-none absolute inset-6 border-2 border-white/40 rounded-xl overflow-hidden">
+            <div class="w-full h-0.5 bg-blue-400 shadow-[0_0_12px_#3b82f6] animate-scanline"></div>
+          </div>
+        </div>
+        <p id="camera-status-text" class="text-xs text-slate-300 mt-4 text-center px-4">正在启动后置摄像头，请将条码对准框内...</p>
+
+        <!-- 权限受限时的友好回退按钮 -->
+        <button id="camera-fallback-btn" onclick="closeCameraScanner()" class="hidden mt-4 h-11 px-5 rounded-xl bg-blue-600 text-white text-xs font-bold shadow-lg">
+          返回使用「快速模拟扫码」体验
+        </button>
+      </div>
+
+      <div class="p-4 pb-6 flex items-center justify-center gap-3 border-t border-slate-800">
+        <button id="torch-btn" onclick="toggleCameraTorch()" class="h-12 px-5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold flex items-center gap-2">
+          <span>🔦</span> <span>闪光灯</span>
+        </button>
+        <button onclick="closeCameraScanner()" class="h-12 px-6 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold">
+          关闭摄像头
+        </button>
+      </div>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- 弹窗 2：未知条码快速建档 / 新增与编辑料号 Bottom Sheet               -->
+    <!-- ================================================================= -->
+    <div id="sku-modal" class="hidden fixed sm:absolute inset-0 z-50 bg-slate-950/65 flex items-end justify-center">
+      <div class="w-full bg-white rounded-t-3xl p-5 space-y-4 shadow-2xl max-h-[88%] overflow-y-auto">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h3 id="sku-modal-title" class="text-base font-extrabold text-slate-900">未找到该料号 — 快速建档</h3>
+            <p id="sku-modal-sub" class="text-[11px] text-slate-500 mt-0.5">录入一次后永久保存在本机，下次扫码秒识别</p>
+          </div>
+          <button onclick="closeSkuModal()" class="w-9 h-9 rounded-full bg-slate-100 text-slate-500 font-bold flex items-center justify-center">✕</button>
+        </div>
+
+        <input id="sm-id" type="hidden" />
+        <input id="sm-mode" type="hidden" />
+
+        <div class="space-y-3">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">商品条码 *</label>
+              <input id="sm-barcode" type="text" placeholder="如 6901234560099" class="w-full h-11 bg-slate-50 border border-slate-300 rounded-xl px-3 text-sm font-mono-num text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">料号 SKU *</label>
+              <input id="sm-sku" type="text" placeholder="如 SKU-NEW-01" class="w-full h-11 bg-slate-50 border border-slate-300 rounded-xl px-3 text-sm font-mono-num text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">品名描述 *</label>
+            <input id="sm-name" type="text" placeholder="例如：A4复印纸外箱" class="w-full h-11 bg-slate-50 border border-slate-300 rounded-xl px-3 text-sm text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">长 L (mm) *</label>
+              <input id="sm-l" type="number" min="50" max="2000" value="400" class="w-full h-11 bg-slate-50 border border-slate-300 rounded-xl px-2.5 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">宽 W (mm) *</label>
+              <input id="sm-w" type="number" min="50" max="2000" value="300" class="w-full h-11 bg-slate-50 border border-slate-300 rounded-xl px-2.5 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">高 H (mm) *</label>
+              <input id="sm-h" type="number" min="50" max="2000" value="250" class="w-full h-11 bg-slate-50 border border-slate-300 rounded-xl px-2.5 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-[11px] font-bold text-slate-600 mb-1">单箱毛重 (kg) *</label>
+            <input id="sm-weight" type="number" min="0.1" max="500" step="0.1" value="12.0" class="w-full h-11 bg-slate-50 border border-slate-300 rounded-xl px-3 text-sm font-mono-num font-bold text-slate-900 focus:outline-none focus:border-blue-600" />
+          </div>
+        </div>
+
+        <div class="flex gap-2.5 pt-2 pb-2">
+          <button onclick="closeSkuModal()" class="h-12 px-5 rounded-xl bg-slate-100 text-slate-700 font-bold text-sm">取消</button>
+          <button onclick="saveSkuModal()" class="flex-1 h-12 rounded-xl bg-[#2563EB] hover:bg-blue-700 text-white font-extrabold text-sm shadow-md">
+            保存并加入待码清单
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- 弹窗 3：按需加载的 3D 立体码垛全屏视图 (关闭即释放 WebGL 内存)       -->
+    <!-- ================================================================= -->
+    <div id="modal-3d" class="hidden fixed sm:absolute inset-0 z-50 bg-slate-900 flex flex-col">
+      <div class="px-4 py-3 bg-[#0F172A] text-white flex items-center justify-between border-b border-slate-800 shrink-0">
+        <div>
+          <h3 class="text-sm font-extrabold flex items-center gap-1.5"><span>🧊</span> 3D 立体码垛仿真</h3>
+          <p class="text-[10px] text-slate-400">单指拖动旋转 · 双指捏合或按钮缩放</p>
+        </div>
+        <button onclick="close3DModal()" class="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-bold text-white">关闭并释放</button>
+      </div>
+
+      <!-- 3D WebGL 挂载容器 -->
+      <div id="three-canvas-wrap" class="flex-1 relative bg-gradient-to-b from-slate-800 to-slate-900 touch-none overflow-hidden">
+        <!-- 右上角缩放快捷按钮 -->
+        <div class="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
+          <button onclick="zoom3D(-0.4)" class="w-10 h-10 rounded-xl bg-slate-950/75 text-white font-bold text-lg border border-slate-700">+</button>
+          <button onclick="zoom3D(0.4)" class="w-10 h-10 rounded-xl bg-slate-950/75 text-white font-bold text-lg border border-slate-700">−</button>
+          <button onclick="reset3DCamera()" class="w-10 h-10 rounded-xl bg-slate-950/75 text-sky-300 font-bold text-xs border border-slate-700">重置</button>
+        </div>
+      </div>
+
+      <!-- 底部逐层拆解滑块 -->
+      <div class="p-4 bg-[#0F172A] border-t border-slate-800 text-white space-y-2 shrink-0 pb-safe">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-bold text-slate-300">逐层码放演练：</span>
+          <span id="three-layer-label" class="font-mono-num font-bold text-sky-400 bg-sky-950/80 px-2.5 py-0.5 rounded-lg border border-sky-800">第 1~1 层</span>
+        </div>
+        <input id="three-layer-slider" type="range" min="1" max="1" value="1" oninput="update3DLayerVisibility()" class="w-full h-2 accent-blue-500 cursor-pointer" />
+      </div>
+    </div>
+
+    <!-- ================================================================= -->
+    <!-- 弹窗 4：通用确认框 (替代 window.confirm)                            -->
+    <!-- ================================================================= -->
+    <div id="confirm-modal" class="hidden fixed sm:absolute inset-0 z-[70] bg-slate-950/65 flex items-center justify-center p-5">
+      <div class="w-full max-w-[340px] bg-white rounded-2xl p-5 shadow-2xl space-y-4">
+        <h3 id="cm-title" class="text-base font-extrabold text-slate-900">确认操作</h3>
+        <p id="cm-msg" class="text-xs text-slate-600 leading-relaxed"></p>
+        <div class="flex gap-2.5 pt-1">
+          <button onclick="closeConfirmModal()" class="flex-1 h-11 rounded-xl bg-slate-100 text-slate-700 font-bold text-sm">取消</button>
+          <button id="cm-ok-btn" class="flex-1 h-11 rounded-xl bg-rose-600 text-white font-extrabold text-sm">确认</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. 常量定义、预置 8 条真实文具/物流 SKU 与持久化存储
+    // =========================================================================
+    const DB_KEY = 'smart_pallet_sku_db_v1';
+    const SETTINGS_KEY = 'smart_pallet_settings_v1';
+
+    const SKU_PALETTE = [
+      '#3B82F6', '#F59E0B', '#10B981', '#8B5CF6',
+      '#EF4444', '#06B6D4', '#EC4899', '#84CC16'
+    ];
+
+    const DEFAULT_SKU_DB = [
+      { id: 'sku_1', barcode: '6901234560011', sku: 'A4-PAPER-01', name: 'A4复印纸箱',   l: 310, w: 220, h: 250, weight: 12.5, color: SKU_PALETTE[0] },
+      { id: 'sku_2', barcode: '6901234560028', sku: 'PEN-BOX-02',  name: '中性笔整箱',   l: 400, w: 300, h: 280, weight: 14.0, color: SKU_PALETTE[1] },
+      { id: 'sku_3', barcode: '6901234560035', sku: 'TUBE-LONG-03',name: '长条画筒箱',   l: 580, w: 200, h: 180, weight: 8.5,  color: SKU_PALETTE[2] },
+      { id: 'sku_4', barcode: '6901234560042', sku: 'FILE-HVY-04', name: '文件夹重箱',   l: 480, w: 320, h: 300, weight: 22.0, color: SKU_PALETTE[3] },
+      { id: 'sku_5', barcode: '6901234560059', sku: 'NOTE-B5-05',  name: 'B5笔记本整箱', l: 380, w: 260, h: 240, weight: 11.0, color: SKU_PALETTE[4] },
+      { id: 'sku_6', barcode: '6901234560066', sku: 'TAPE-STD-06', name: '封箱胶带标准箱', l: 340, w: 260, h: 220, weight: 9.5,  color: SKU_PALETTE[5] },
+      { id: 'sku_7', barcode: '6901234560073', sku: 'ART-SET-07',  name: '彩铅礼盒大箱', l: 520, w: 360, h: 260, weight: 15.0, color: SKU_PALETTE[6] },
+      { id: 'sku_8', barcode: '6901234560080', sku: 'CLIP-MINI-08',name: '订书机小配件箱', l: 260, w: 200, h: 180, weight: 6.0,  color: SKU_PALETTE[7] }
+    ];
+
+    const DEFAULT_SETTINGS = {
+      preset: 'std',
+      L: 1200,
+      W: 1000,
+      maxH: 1600,
+      deductPallet: true,
+      palletH: 150,
+      maxWeight: 1500,
+      allow6Way: false
+    };
+
+    const PALLET_PRESETS = {
+      std:    { L: 1200, W: 1000 },
+      jp:     { L: 1100, W: 1100 },
+      eu:     { L: 1200, W: 800  },
+      custom: null
+    };
+
+    const state = {
+      skuDB: [],
+      settings: { ...DEFAULT_SETTINGS },
+      taskQueue: [],       // [{ skuId, qty }]
+      plans: [],           // 单品时包含 3 个对比方案；多品时包含 1 个 3D 混装方案
+      activePlanIdx: 0,
+      activeBpLayer: 1,
+      isCapacitorNative: false
+    };
+
+    // =========================================================================
+    // 2. 存储读写、Toast 与通用确认框
+    // =========================================================================
+    function loadStorage() {
+      try {
+        const rawDb = localStorage.getItem(DB_KEY);
+        state.skuDB = rawDb ? JSON.parse(rawDb) : JSON.parse(JSON.stringify(DEFAULT_SKU_DB));
+        if (!Array.isArray(state.skuDB) || !state.skuDB.length) {
+          state.skuDB = JSON.parse(JSON.stringify(DEFAULT_SKU_DB));
+        }
+      } catch (e) {
+        state.skuDB = JSON.parse(JSON.stringify(DEFAULT_SKU_DB));
+      }
+
+      try {
+        const rawSet = localStorage.getItem(SETTINGS_KEY);
+        state.settings = rawSet ? { ...DEFAULT_SETTINGS, ...JSON.parse(rawSet) } : { ...DEFAULT_SETTINGS };
+      } catch (e) {
+        state.settings = { ...DEFAULT_SETTINGS };
+      }
+    }
+
+    function saveSkuDB() {
+      try { localStorage.setItem(DB_KEY, JSON.stringify(state.skuDB)); } catch (e) {}
+    }
+
+    function saveSettings() {
+      try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(state.settings)); } catch (e) {}
+    }
+
+    function getNetHeight() {
+      const s = state.settings;
+      return s.deductPallet ? Math.max(200, s.maxH - s.palletH) : s.maxH;
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const colors = {
+        info: 'bg-slate-900 text-white border-slate-700',
+        success: 'bg-emerald-600 text-white border-emerald-500',
+        warn: 'bg-amber-600 text-white border-amber-500',
+        error: 'bg-rose-600 text-white border-rose-500'
+      };
+      el.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-xl text-xs font-bold leading-snug transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateY(-8px)';
+        setTimeout(() => el.remove(), 300);
+      }, 3000);
+    }
+
+    let confirmCallback = null;
+    function openConfirmModal(title, msg, onConfirm) {
+      document.getElementById('cm-title').textContent = title;
+      document.getElementById('cm-msg').textContent = msg;
+      confirmCallback = onConfirm;
+      document.getElementById('confirm-modal').classList.remove('hidden');
+    }
+    function closeConfirmModal() {
+      document.getElementById('confirm-modal').classList.add('hidden');
+      confirmCallback = null;
+    }
+    document.getElementById('cm-ok-btn').addEventListener('click', () => {
+      const cb = confirmCallback;
+      closeConfirmModal();
+      if (cb) cb();
+    });
+
+    // =========================================================================
+    // 3. 底部 3 标签切换与顶部状态栏同步
+    // =========================================================================
+    function switchTab(tab) {
+      ['scan', 'db', 'settings'].forEach(t => {
+        document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`nav-${t}`);
+        btn.className = t === tab
+          ? 'h-13 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-blue-600 bg-blue-50/80 font-extrabold'
+          : 'h-13 py-1.5 rounded-xl flex flex-col items-center justify-center gap-0.5 transition text-slate-500 font-semibold';
+      });
+      document.getElementById('main-scroll').scrollTop = 0;
+      if (tab === 'db') renderDbList();
+      if (tab === 'settings') renderSettingsUI();
+      if (tab === 'scan' && state.plans.length) {
+        requestAnimationFrame(() => draw2DBlueprint());
+      }
+    }
+
+    function updateTopPalletBar() {
+      const s = state.settings;
+      const netH = getNetHeight();
+      const deductTxt = s.deductPallet ? `扣托盘${s.palletH}mm(净${netH})` : `净高${netH}mm`;
+      document.getElementById('top-pallet-summary').textContent =
+        `${s.L}×${s.W}mm · 限高${s.maxH}mm · ${deductTxt}`;
+      document.getElementById('scan-db-count').textContent = `本地库 ${state.skuDB.length} 品`;
+    }
+
+    // =========================================================================
+    // 4. 双模条码扫描引擎 (Capacitor Native ML Kit + html5-qrcode 兜底)
+    // =========================================================================
+    let html5Qr = null;
+    let torchEnabled = false;
+
+    async function startBarcodeScan() {
+      // 1) 优先检测 Capacitor 原生 Android APK 环境下的 Google ML Kit 扫码插件
+      const nativeScanner = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.BarcodeScanner;
+      if (nativeScanner) {
+        try {
+          if (typeof nativeScanner.requestPermissions === 'function') {
+            await nativeScanner.requestPermissions();
+          }
+          const res = typeof nativeScanner.scan === 'function'
+            ? await nativeScanner.scan()
+            : await nativeScanner.startScan();
+          const code = res?.barcodes?.[0]?.rawValue || res?.content || '';
+          if (code) {
+            onBarcodeScanned(code.trim());
+          } else {
+            showToast('未识别到条码，请重试', 'warn');
+          }
+          return;
+        } catch (err) {
+          console.warn('Capacitor native scan failed, fallback to web camera:', err);
+          showToast('原生扫码未启动，切换至内置相机取景器', 'info');
+        }
+      }
+
+      // 2) 移动浏览器 / 预览模式：启动 html5-qrcode 内置取景器
+      const modal = document.getElementById('camera-modal');
+      const statusText = document.getElementById('camera-status-text');
+      const fallbackBtn = document.getElementById('camera-fallback-btn');
+      modal.classList.remove('hidden');
+      fallbackBtn.classList.add('hidden');
+      statusText.textContent = '正在启动后置摄像头，请将条码对准框内...';
+      torchEnabled = false;
+
+      if (typeof Html5Qrcode === 'undefined') {
+        statusText.textContent = '扫码组件加载失败（离线或网络受限），请使用「快速模拟扫码」或手动输入。';
+        fallbackBtn.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        html5Qr = new Html5Qrcode('qr-reader');
+        const formats = typeof Html5QrcodeSupportedFormats !== 'undefined' ? [
+          Html5QrcodeSupportedFormats.EAN_13,
+          Html5QrcodeSupportedFormats.EAN_8,
+          Html5QrcodeSupportedFormats.CODE_128,
+          Html5QrcodeSupportedFormats.CODE_39,
+          Html5QrcodeSupportedFormats.QR_CODE
+        ] : undefined;
+
+        await html5Qr.start(
+          { facingMode: 'environment' },
+          { fps: 12, qrbox: { width: 240, height: 180 }, formatsToSupport: formats },
+          (decodedText) => {
+            if (navigator.vibrate) navigator.vibrate(60);
+            closeCameraScanner();
+            onBarcodeScanned(decodedText.trim());
+          },
+          () => {} // 忽略单帧未识别
+        );
+        statusText.textContent = '摄像头已就绪，请对准外箱条码自动识别';
+      } catch (err) {
+        console.warn('Web camera error:', err);
+        statusText.textContent = '当前环境无法访问摄像头（可能未授权、无摄像头或处于预览沙箱中），建议直接使用下方的「快速模拟扫码」按钮测试！';
+        fallbackBtn.classList.remove('hidden');
+        showToast('摄像头受限，可使用「快速模拟扫码」立即体验', 'warn');
+      }
+    }
+
+    async function toggleCameraTorch() {
+      if (!html5Qr) { showToast('摄像头未启动', 'warn'); return; }
+      try {
+        torchEnabled = !torchEnabled;
+        await html5Qr.applyVideoConstraints({ advanced: [{ torch: torchEnabled }] });
+        showToast(torchEnabled ? '已开启闪光灯' : '已关闭闪光灯', 'info');
+      } catch (e) {
+        torchEnabled = false;
+        showToast('当前设备浏览器不支持网页控制闪光灯', 'warn');
+      }
+    }
+
+    async function closeCameraScanner() {
+      document.getElementById('camera-modal').classList.add('hidden');
+      if (html5Qr) {
+        try {
+          if (html5Qr.isScanning) await html5Qr.stop();
+          await html5Qr.clear();
+        } catch (e) {}
+        html5Qr = null;
+      }
+    }
+
+    /**
+     * 条码识别统一入口：命中本地库则加入待码队列，未命中则弹出快速建档 Bottom Sheet
+     */
+    function onBarcodeScanned(code) {
+      if (!code) return;
+      const lower = code.toLowerCase();
+      const found = state.skuDB.find(item =>
+        (item.barcode && item.barcode.toLowerCase() === lower) ||
+        (item.sku && item.sku.toLowerCase() === lower)
+      );
+
+      if (found) {
+        addSkuToQueue(found.id);
+        showToast(`扫码成功：${found.name} (${found.l}×${found.w}×${found.h}mm)`, 'success');
+      } else {
+        showToast(`未找到条码 ${code}，请快速建档`, 'warn');
+        openSkuModal('unknown', { barcode: code });
+      }
+    }
+
+    function renderSimScanChips() {
+      const container = document.getElementById('sim-scan-chips');
+      const top4 = state.skuDB.slice(0, 4);
+      container.innerHTML = top4.map(item => `
+        <button onclick="onBarcodeScanned('${item.barcode}')"
+                class="shrink-0 h-10 px-3 rounded-xl bg-slate-100 hover:bg-blue-50 active:scale-95 border border-slate-200 hover:border-blue-300 text-xs font-bold text-slate-700 flex items-center gap-1.5 transition">
+          <span class="w-2.5 h-2.5 rounded-full" style="background:${item.color}"></span>
+          <span>${item.name}</span>
+        </button>
+      `).join('') + `
+        <button onclick="onBarcodeScanned('6909998887776')"
+                class="shrink-0 h-10 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 active:scale-95 border border-amber-200 text-xs font-bold text-amber-800 transition">
+          ＋ 未知条码测试
+        </button>
+      `;
+    }
+
+    // ---- 手动搜索与自动补全 ----
+    function handleSearchInput() {
+      const input = document.getElementById('manual-scan-input');
+      const val = input.value.trim().toLowerCase();
+      document.getElementById('clear-search-btn').classList.toggle('hidden', !val);
+      const dd = document.getElementById('search-dropdown');
+
+      if (!val) { dd.classList.add('hidden'); return; }
+
+      const matches = state.skuDB.filter(s =>
+        s.barcode.toLowerCase().includes(val) ||
+        s.sku.toLowerCase().includes(val) ||
+        s.name.toLowerCase().includes(val)
+      ).slice(0, 6);
+
+      if (!matches.length) {
+        dd.innerHTML = `
+          <button onclick="openSkuModal('unknown', { barcode: '${input.value.trim()}' }); clearManualInput();"
+                  class="w-full p-3 text-left text-xs font-bold text-blue-600 hover:bg-blue-50 flex items-center justify-between">
+            <span>未找到「${input.value.trim()}」— 点击快速建档</span>
+            <span>＋</span>
+          </button>`;
+      } else {
+        dd.innerHTML = matches.map(m => `
+          <button onclick="addSkuToQueue('${m.id}'); clearManualInput();"
+                  class="w-full px-3.5 py-2.5 text-left hover:bg-slate-50 active:bg-blue-50 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold text-slate-900 truncate">${m.name} <span class="font-mono-num text-blue-600 font-semibold">${m.sku}</span></div>
+              <div class="text-[11px] font-mono-num text-slate-400">${m.barcode} · ${m.l}×${m.w}×${m.h}mm · ${m.weight}kg</div>
+            </div>
+            <span class="text-xs font-bold text-blue-600 shrink-0">＋加入</span>
+          </button>
+        `).join('');
+      }
+      dd.classList.remove('hidden');
+    }
+
+    function clearManualInput() {
+      document.getElementById('manual-scan-input').value = '';
+      document.getElementById('clear-search-btn').classList.add('hidden');
+      document.getElementById('search-dropdown').classList.add('hidden');
+    }
+
+    function submitManualLookup() {
+      const val = document.getElementById('manual-scan-input').value.trim();
+      if (!val) { showToast('请输入条码或料号', 'warn'); return; }
+      clearManualInput();
+      onBarcodeScanned(val);
+    }
+
+    // =========================================================================
+    // 5. 待码队列管理与快捷件数 (+10/+20/+50/填满1托)
+    // =========================================================================
+    function addSkuToQueue(skuId) {
+      const existing = state.taskQueue.find(q => q.skuId === skuId);
+      if (existing) {
+        existing.qty += 10;
+      } else {
+        const sku = state.skuDB.find(s => s.id === skuId);
+        if (!sku) return;
+        const cap = calcSingleSkuMaxCapacity(sku);
+        state.taskQueue.push({ skuId, qty: cap > 0 ? Math.min(cap, 40) : 20 });
+      }
+      renderTaskQueue();
+    }
+
+    function updateQueueQty(skuId, newQty) {
+      const item = state.taskQueue.find(q => q.skuId === skuId);
+      if (!item) return;
+      item.qty = Math.max(1, Math.min(9999, parseInt(newQty, 10) || 1));
+      renderTaskQueue();
+    }
+
+    function stepQueueQty(skuId, delta) {
+      const item = state.taskQueue.find(q => q.skuId === skuId);
+      if (!item) return;
+      item.qty = Math.max(1, Math.min(9999, item.qty + delta));
+      renderTaskQueue();
+    }
+
+    function fillOnePalletQty(skuId) {
+      const sku = state.skuDB.find(s => s.id === skuId);
+      if (!sku) return;
+      const cap = calcSingleSkuMaxCapacity(sku);
+      if (cap <= 0) {
+        showToast('该料号尺寸或单重超出当前托盘约束', 'error');
+        return;
+      }
+      updateQueueQty(skuId, cap);
+      showToast(`已自动填入单托极限箱数：${cap} 箱`, 'info');
+    }
+
+    function removeFromQueue(skuId) {
+      state.taskQueue = state.taskQueue.filter(q => q.skuId !== skuId);
+      renderTaskQueue();
+      if (!state.taskQueue.length) {
+        document.getElementById('result-section').classList.add('hidden');
+      }
+    }
+
+    function clearTaskQueue() {
+      state.taskQueue = [];
+      state.plans = [];
+      renderTaskQueue();
+      document.getElementById('result-section').classList.add('hidden');
+      showToast('已清空待码清单', 'info');
+    }
+
+    function renderTaskQueue() {
+      const listEl = document.getElementById('task-queue-list');
+      const tagEl = document.getElementById('queue-mode-tag');
+
+      if (!state.taskQueue.length) {
+        tagEl.textContent = '等待扫码';
+        tagEl.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-500';
+        listEl.innerHTML = `
+          <div class="rounded-xl border-2 border-dashed border-slate-200 py-6 text-center space-y-1">
+            <div class="text-2xl">📦</div>
+            <div class="text-xs font-bold text-slate-500">请先点击上方按钮扫码，或点「快速模拟扫码」</div>
+            <div class="text-[11px] text-slate-400">支持扫 1 个料号单品码垛，或连扫多个料号混装</div>
+          </div>`;
+        return;
+      }
+
+      if (state.taskQueue.length === 1) {
+        tagEl.textContent = '单品极限寻优模式';
+        tagEl.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-700';
+      } else {
+        tagEl.textContent = `多品混装 (${state.taskQueue.length}种)`;
+        tagEl.className = 'text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700';
+      }
+
+      listEl.innerHTML = state.taskQueue.map(q => {
+        const s = state.skuDB.find(x => x.id === q.skuId);
+        if (!s) return '';
+        return `
+          <div class="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex items-start gap-2 min-w-0">
+                <span class="w-3.5 h-3.5 rounded-md mt-0.5 shrink-0" style="background:${s.color}"></span>
+                <div class="min-w-0">
+                  <div class="text-sm font-extrabold text-slate-900 truncate">${s.name}</div>
+                  <div class="text-[11px] font-mono-num text-slate-500 mt-0.5">${s.sku} · ${s.barcode}</div>
+                  <div class="text-[11px] font-mono-num font-semibold text-blue-700 mt-0.5">${s.l}×${s.w}×${s.h} mm · ${s.weight} kg/箱</div>
+                </div>
+              </div>
+              <button onclick="removeFromQueue('${s.id}')" class="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-400 hover:text-rose-600 font-bold flex items-center justify-center shrink-0">✕</button>
+            </div>
+
+            <!-- 大号步进器 -->
+            <div class="flex items-center gap-2">
+              <button onclick="stepQueueQty('${s.id}', -1)" class="w-12 h-11 rounded-xl bg-white border border-slate-300 text-slate-800 text-xl font-extrabold active:bg-slate-100 flex items-center justify-center">−</button>
+              <div class="flex-1 relative">
+                <input type="number" min="1" max="9999" value="${q.qty}" onchange="updateQueueQty('${s.id}', this.value)"
+                       class="w-full h-11 bg-white border border-slate-300 rounded-xl text-center text-base font-extrabold font-mono-num text-slate-900 focus:outline-none focus:border-blue-600" />
+                <span class="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 pointer-events-none">箱</span>
+              </div>
+              <button onclick="stepQueueQty('${s.id}', 1)" class="w-12 h-11 rounded-xl bg-white border border-slate-300 text-slate-800 text-xl font-extrabold active:bg-slate-100 flex items-center justify-center">＋</button>
+            </div>
+
+            <!-- 快捷加数按钮 -->
+            <div class="grid grid-cols-4 gap-1.5">
+              <button onclick="stepQueueQty('${s.id}', 10)" class="h-9 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-blue-50">+10</button>
+              <button onclick="stepQueueQty('${s.id}', 20)" class="h-9 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-blue-50">+20</button>
+              <button onclick="stepQueueQty('${s.id}', 50)" class="h-9 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-700 active:bg-blue-50">+50</button>
+              <button onclick="fillOnePalletQty('${s.id}')" class="h-9 rounded-lg bg-blue-50 border border-blue-200 text-xs font-extrabold text-blue-700 active:bg-blue-100">填满1托</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    // =========================================================================
+    // 6. 核心码垛算法引擎 (单品：五块/风车/直码 + 交叉寻优；多品：3D 极端点)
+    // =========================================================================
+    function fillRectBlock(x0, y0, rL, rW, bl, bw, angle) {
+      const nx = Math.floor((rL + 1e-6) / bl);
+      const ny = Math.floor((rW + 1e-6) / bw);
+      const out = [];
+      for (let i = 0; i < nx; i++) {
+        for (let j = 0; j < ny; j++) {
+          out.push({ x: x0 + i * bl, y: y0 + j * bw, l: bl, w: bw, angle });
+        }
+      }
+      return out;
+    }
+
+    function fillRectBest(x0, y0, rL, rW, l, w, forceAngle = null) {
+      if (rL < Math.min(l, w) - 1e-6 || rW < Math.min(l, w) - 1e-6) return [];
+      if (forceAngle === 0) return fillRectBlock(x0, y0, rL, rW, l, w, 0);
+      if (forceAngle === 90) return fillRectBlock(x0, y0, rL, rW, w, l, 90);
+      const c0 = Math.floor((rL + 1e-6) / l) * Math.floor((rW + 1e-6) / w);
+      const c90 = Math.floor((rL + 1e-6) / w) * Math.floor((rW + 1e-6) / l);
+      return c0 >= c90 ? fillRectBlock(x0, y0, rL, rW, l, w, 0) : fillRectBlock(x0, y0, rL, rW, w, l, 90);
+    }
+
+    function center2DBoxes(boxes, L, W) {
+      if (!boxes.length) return [];
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      boxes.forEach(b => {
+        minX = Math.min(minX, b.x); minY = Math.min(minY, b.y);
+        maxX = Math.max(maxX, b.x + b.l); maxY = Math.max(maxY, b.y + b.w);
+      });
+      const dx = (L - (maxX - minX)) / 2 - minX;
+      const dy = (W - (maxY - minY)) / 2 - minY;
+      return boxes.map(b => ({
+        ...b,
+        x: Math.round((b.x + dx) * 10) / 10,
+        y: Math.round((b.y + dy) * 10) / 10
+      }));
+    }
+
+    function genCutPoints(maxLen, l, w) {
+      const pts = new Set([0, maxLen]);
+      for (let a = 0; a <= Math.floor(maxLen / l); a++) {
+        for (let b = 0; b <= Math.floor(maxLen / w); b++) {
+          const v = a * l + b * w;
+          if (v <= maxLen) pts.add(v);
+        }
+      }
+      return Array.from(pts).sort((a, b) => a - b);
+    }
+
+    function solve2DGrid(L, W, l, w) {
+      const b0 = fillRectBlock(0, 0, L, W, l, w, 0);
+      const b90 = fillRectBlock(0, 0, L, W, w, l, 90);
+      return center2DBoxes(b0.length >= b90.length ? b0 : b90, L, W);
+    }
+
+    function solve2DFiveBlock(L, W, l, w) {
+      let best = [];
+      for (let a = 0; a <= Math.floor(L / l); a++) {
+        const cut = a * l;
+        const cand = [...fillRectBlock(0, 0, cut, W, l, w, 0), ...fillRectBlock(cut, 0, L - cut, W, w, l, 90)];
+        if (cand.length > best.length) best = cand;
+      }
+      for (let c = 0; c <= Math.floor(W / w); c++) {
+        const cut = c * w;
+        const cand = [...fillRectBlock(0, 0, L, cut, l, w, 0), ...fillRectBlock(0, cut, L, W - cut, w, l, 90)];
+        if (cand.length > best.length) best = cand;
+      }
+
+      const xPts = genCutPoints(L, l, w);
+      const yPts = genCutPoints(W, l, w);
+      const sx = xPts.length > 14 ? Math.ceil(xPts.length / 14) : 1;
+      const sy = yPts.length > 14 ? Math.ceil(yPts.length / 14) : 1;
+      const fastCnt = (rw, rh) => (rw < Math.min(l, w) || rh < Math.min(l, w)) ? 0
+        : Math.max(Math.floor(rw / l) * Math.floor(rh / w), Math.floor(rw / w) * Math.floor(rh / l));
+
+      let bestFive = null, bestCnt = best.length;
+      for (let i1 = 0; i1 < xPts.length; i1 += sx) {
+        const x1 = xPts[i1];
+        for (let i2 = 0; i2 < xPts.length; i2 += sx) {
+          const x2 = xPts[i2];
+          for (let j1 = 0; j1 < yPts.length; j1 += sy) {
+            const y1 = yPts[j1];
+            for (let j2 = 0; j2 < yPts.length; j2 += sy) {
+              const y2 = yPts[j2];
+              const cw = (x1 >= x2 && y1 <= y2), ccw = (x1 <= x2 && y1 >= y2);
+              if (!cw && !ccw) continue;
+              const tot = fastCnt(x1, y1) + fastCnt(L - x1, y2) + fastCnt(L - x2, W - y2) + fastCnt(x2, W - y1)
+                + (cw ? fastCnt(x1 - x2, y2 - y1) : fastCnt(x2 - x1, y1 - y2));
+              if (tot > bestCnt) { bestCnt = tot; bestFive = { x1, x2, y1, y2, cw }; }
+            }
+          }
+        }
+      }
+      if (bestFive) {
+        const { x1, x2, y1, y2, cw } = bestFive;
+        best = [
+          ...fillRectBest(0, 0, x1, y1, l, w),
+          ...fillRectBest(x1, 0, L - x1, y2, l, w),
+          ...fillRectBest(x2, y2, L - x2, W - y2, l, w),
+          ...fillRectBest(0, y1, x2, W - y1, l, w),
+          ...(cw ? fillRectBest(x2, y1, x1 - x2, y2 - y1, l, w) : fillRectBest(x1, y2, x2 - x1, y1 - y2, l, w))
+        ];
+      }
+      return center2DBoxes(best, L, W);
+    }
+
+    function solve2DPinwheel(L, W, l, w) {
+      const xPts = genCutPoints(L, l, w);
+      const yPts = genCutPoints(W, l, w);
+      const sx = xPts.length > 13 ? Math.ceil(xPts.length / 13) : 1;
+      const sy = yPts.length > 13 ? Math.ceil(yPts.length / 13) : 1;
+      const cntDir = (rw, rh, ang) => ang === 0
+        ? Math.floor((rw + 1e-6) / l) * Math.floor((rh + 1e-6) / w)
+        : Math.floor((rw + 1e-6) / w) * Math.floor((rh + 1e-6) / l);
+
+      let bestScore = -1, bestP = null;
+      for (let i1 = 0; i1 < xPts.length; i1 += sx) {
+        const x1 = xPts[i1];
+        for (let i2 = 0; i2 < xPts.length; i2 += sx) {
+          const x2 = xPts[i2];
+          for (let j1 = 0; j1 < yPts.length; j1 += sy) {
+            const y1 = yPts[j1];
+            for (let j2 = 0; j2 < yPts.length; j2 += sy) {
+              const y2 = yPts[j2];
+              const cw = (x1 >= x2 && y1 <= y2), ccw = (x1 <= x2 && y1 >= y2);
+              if (!cw && !ccw) continue;
+              for (const a1 of [0, 90]) {
+                const a2 = 90 - a1;
+                const c1 = cntDir(x1, y1, a1), c2 = cntDir(L - x1, y2, a2), c3 = cntDir(L - x2, W - y2, a1), c4 = cntDir(x2, W - y1, a2);
+                const rw5 = cw ? x1 - x2 : x2 - x1, rh5 = cw ? y2 - y1 : y1 - y2;
+                const c5 = Math.max(cntDir(rw5, rh5, 0), cntDir(rw5, rh5, 90));
+                const tot = c1 + c2 + c3 + c4 + c5;
+                if (tot <= 0) continue;
+                const hasMix = ((a1 === 0 ? c1 + c3 : c2 + c4) > 0) && ((a1 === 90 ? c1 + c3 : c2 + c4) > 0);
+                const sc = tot * 100 + (hasMix ? 18 : 0);
+                if (sc > bestScore) { bestScore = sc; bestP = { x1, x2, y1, y2, cw, a1, a2 }; }
+              }
+            }
+          }
+        }
+      }
+      if (!bestP) return solve2DGrid(L, W, l, w);
+      const { x1, x2, y1, y2, cw, a1, a2 } = bestP;
+      return center2DBoxes([
+        ...fillRectBest(0, 0, x1, y1, l, w, a1),
+        ...fillRectBest(x1, 0, L - x1, y2, l, w, a2),
+        ...fillRectBest(x2, y2, L - x2, W - y2, l, w, a1),
+        ...fillRectBest(0, y1, x2, W - y1, l, w, a2),
+        ...(cw ? fillRectBest(x2, y1, x1 - x2, y2 - y1, l, w) : fillRectBest(x1, y2, x2 - x1, y1 - y2, l, w))
+      ], L, W);
+    }
+
+    function transformLayer2D(boxes, L, W, mode) {
+      if (mode === 'rotate180') return boxes.map(b => ({ ...b, x: Math.round((L - b.x - b.l) * 10) / 10, y: Math.round((W - b.y - b.w) * 10) / 10 }));
+      if (mode === 'flipX') return boxes.map(b => ({ ...b, x: Math.round((L - b.x - b.l) * 10) / 10 }));
+      if (mode === 'flipY') return boxes.map(b => ({ ...b, y: Math.round((W - b.y - b.w) * 10) / 10 }));
+      return boxes.map(b => ({ ...b }));
+    }
+
+    function overlapArea2D(a, b) {
+      const ox = Math.max(0, Math.min(a.x + a.l, b.x + b.l) - Math.max(a.x, b.x));
+      const oy = Math.max(0, Math.min(a.y + a.w, b.y + b.w) - Math.max(a.y, b.y));
+      return ox * oy;
+    }
+
+    function evalInterlockAndMechanics(boxes, L, W) {
+      let supSum = 0, upperCnt = 0, minSup = 1, interlockCnt = 0;
+      let totalMass = 0, sx = 0, sy = 0, sz = 0;
+      for (let i = 0; i < boxes.length; i++) {
+        const b = boxes[i];
+        totalMass += b.weight;
+        sx += b.weight * (b.x + b.l / 2);
+        sy += b.weight * (b.y + b.w / 2);
+        sz += b.weight * (b.z + b.h / 2);
+        if (b.z <= 1) continue;
+        upperCnt++;
+        let area = 0, bridged = 0;
+        const selfA = b.l * b.w;
+        for (let j = 0; j < boxes.length; j++) {
+          if (i === j) continue;
+          const low = boxes[j];
+          if (Math.abs((low.z + low.h) - b.z) <= 1.5) {
+            const ov = overlapArea2D(b, low);
+            if (ov > 1) { area += ov; if (ov / selfA >= 0.05) bridged++; }
+          }
+        }
+        const r = Math.min(1, area / selfA);
+        supSum += r;
+        if (r < minSup) minSup = r;
+        if (bridged >= 2) interlockCnt++;
+      }
+      const avgSup = upperCnt ? supSum / upperCnt : 1;
+      const interlock = upperCnt ? interlockCnt / upperCnt : 0;
+      const cogX = totalMass ? sx / totalMass : L / 2;
+      const cogY = totalMass ? sy / totalMass : W / 2;
+      const grade = minSup < 0.7 ? 'C级需加固' : (interlock >= 0.45 ? 'S级极稳固' : (interlock >= 0.15 || avgSup >= 0.9 ? 'A级稳固' : 'B级直码'));
+      return { avgSup, minSup, interlock, totalMass, cog: { x: cogX, y: cogY }, grade };
+    }
+
+    function calcSingleSkuMaxCapacity(sku) {
+      const { L, W, maxWeight, allow6Way } = state.settings;
+      const effH = getNetHeight();
+      const oris = [{ l: sku.l, w: sku.w, h: sku.h }];
+      if (allow6Way) {
+        if (sku.w !== sku.h) oris.push({ l: sku.l, w: sku.h, h: sku.w });
+        if (sku.l !== sku.h && sku.l !== sku.w) oris.push({ l: sku.w, w: sku.h, h: sku.l });
+      }
+      let maxCap = 0;
+      const maxByWt = Math.floor(maxWeight / sku.weight);
+      oris.forEach(o => {
+        const layers = Math.floor(effH / o.h);
+        if (layers <= 0) return;
+        const perL = solve2DFiveBlock(L, W, o.l, o.w).length;
+        maxCap = Math.max(maxCap, Math.min(perL * layers, maxByWt));
+      });
+      return maxCap;
+    }
+
+    /**
+     * 单品最优寻优：并行对比 五块混排 / 风车互锁 / 同向直码
+     */
+    function solveSingleSkuPlans(sku, reqQty) {
+      const { L, W, maxWeight, allow6Way } = state.settings;
+      const effH = getNetHeight();
+      const maxByWt = Math.floor(maxWeight / sku.weight);
+
+      const oris = [{ l: sku.l, w: sku.w, h: sku.h, tip: '保持箭头向上正放' }];
+      if (allow6Way) {
+        if (sku.w !== sku.h) oris.push({ l: sku.l, w: sku.h, h: sku.w, tip: '外箱侧立码放' });
+        if (sku.l !== sku.h && sku.l !== sku.w) oris.push({ l: sku.w, w: sku.h, h: sku.l, tip: '外箱竖立码放' });
+      }
+
+      const algos = [
+        { id: 'fiveblock', name: '五块混排', fullName: '五块启发式混排', fn: solve2DFiveBlock },
+        { id: 'pinwheel',  name: '风车互锁', fullName: '风车式交叉互锁', fn: solve2DPinwheel },
+        { id: 'grid',      name: '同向直码', fullName: '同向矩阵直码',   fn: solve2DGrid }
+      ];
+
+      const lockLabels = {
+        rotate180: '180° 水平镜像交叉',
+        flipX: '左右镜像翻转交叉',
+        flipY: '前后镜像翻转交叉',
+        column: '上下直码对齐'
+      };
+
+      return algos.map(al => {
+        let bestOri = null;
+        oris.forEach(o => {
+          const layers = Math.floor(effH / o.h);
+          if (layers <= 0) return;
+          const layerBoxes = al.fn(L, W, o.l, o.w);
+          const cap = Math.min(layerBoxes.length * layers, maxByWt);
+          if (!bestOri || cap > bestOri.cap) {
+            bestOri = { o, layers, layerBoxes, cap };
+          }
+        });
+
+        if (!bestOri || bestOri.cap <= 0) {
+          return {
+            id: al.id, mode: 'single', name: al.name, fullName: al.fullName,
+            boxes: [], maxCap: 0, reqQty, perLayer: 0, layersCount: 0, maxHeight: 0,
+            volUtil: 0, mechanics: { totalMass: 0, cog: { x: L/2, y: W/2 }, grade: '无解', interlock: 0 },
+            workerGuide: '当前货物尺寸或重量超出托盘限高/限重约束，请前往「托盘设置」调整。',
+            score: -1
+          };
+        }
+
+        const { o, layers, layerBoxes, cap } = bestOri;
+        const oddTpl = layerBoxes;
+
+        // 自动优选最佳层间交叉策略
+        let bestLock = 'column', bestEvenTpl = oddTpl, bestLockSc = -1;
+        ['rotate180', 'flipX', 'flipY', 'column'].forEach(mode => {
+          const candEven = transformLayer2D(oddTpl, L, W, mode);
+          const test2 = [
+            ...oddTpl.map(b => ({ ...b, z: 0, h: o.h, weight: sku.weight })),
+            ...candEven.map(b => ({ ...b, z: o.h, h: o.h, weight: sku.weight }))
+          ];
+          const m = evalInterlockAndMechanics(test2, L, W);
+          if (m.minSup >= 0.70) {
+            const sc = m.interlock * 100 + m.avgSup * 20 + (mode === 'rotate180' ? 2 : 0);
+            if (sc > bestLockSc) { bestLockSc = sc; bestLock = mode; bestEvenTpl = candEven; }
+          }
+        });
+
+        // 按本托实际需要码放的数量 (min(reqQty, cap)) 生成箱体
+        const actualCount = Math.min(reqQty, cap);
+        const placed = [];
+        let placedCnt = 0;
+        for (let k = 0; k < layers && placedCnt < actualCount; k++) {
+          const tpl = (k % 2 === 0) ? oddTpl : bestEvenTpl;
+          const z = k * o.h;
+          for (const b of tpl) {
+            if (placedCnt >= actualCount) break;
+            placed.push({
+              id: placedCnt + 1,
+              layer: k + 1,
+              sku: sku.sku, name: sku.name, color: sku.color, weight: sku.weight,
+              x: b.x, y: b.y, z, l: b.l, w: b.w, h: o.h, angle: b.angle
+            });
+            placedCnt++;
+          }
+        }
+
+        const actualLayers = placed.reduce((m, b) => Math.max(m, b.layer), 0);
+        const maxH = placed.reduce((m, b) => Math.max(m, b.z + b.h), 0);
+        const volUtil = (placed.reduce((s, b) => s + b.l * b.w * b.h, 0) / (L * W * effH)) * 100;
+        const mechanics = evalInterlockAndMechanics(placed, L, W);
+
+        const c0 = oddTpl.filter(b => b.angle === 0).length;
+        const c90 = oddTpl.filter(b => b.angle === 90).length;
+        const dirText = (c0 > 0 && c90 > 0)
+          ? `横放 ${c0} 箱 + 竖放 ${c90} 箱`
+          : (c0 > 0 ? `全横放 ${c0} 箱` : `全竖放 ${c90} 箱`);
+
+        const workerGuide = `底部每层摆 ${oddTpl.length} 箱（${dirText}，${o.tip}），共码 ${actualLayers} 层（实码 ${actualCount} 箱）。` +
+          (actualLayers > 1 ? `奇数层与偶数层采用「${lockLabels[bestLock]}」码放，防止运输倒垛。` : '单层平铺即可完成。');
+
+        const score = cap * 1000 + mechanics.interlock * 60 + volUtil * 10;
+
+        return {
+          id: al.id, mode: 'single', name: al.name, fullName: al.fullName,
+          boxes: placed, maxCap: cap, reqQty, perLayer: oddTpl.length,
+          layersCount: actualLayers, maxHeight: maxH, volUtil, mechanics,
+          oddLayerCount: oddTpl.length, evenLayerCount: bestEvenTpl.length,
+          interlockLabel: lockLabels[bestLock],
+          workerGuide, score
+        };
+      });
+    }
+
+    /**
+     * 多品混装 3D 极端点 (Extreme Point) 装箱：重力优先 + 底面优先 + >=70% 支撑率 + 限重
+     */
+    function solveMultiSkuPlan(queueItems) {
+      const { L, W, maxWeight, allow6Way } = state.settings;
+      const effH = getNetHeight();
+
+      // 展开待装队列并按重量降序 -> 底面积降序排列 (重不压轻、大不压小)
+      const expanded = [];
+      let totalReq = 0;
+      queueItems.forEach(q => {
+        const s = state.skuDB.find(x => x.id === q.skuId);
+        if (!s) return;
+        totalReq += q.qty;
+        for (let i = 0; i < q.qty; i++) expanded.push(s);
+      });
+      expanded.sort((a, b) => (b.weight - a.weight) || ((b.l * b.w) - (a.l * a.w)));
+
+      const overlaps3D = (a, b) => (
+        a.x < b.x + b.l - 0.6 && a.x + a.l > b.x + 0.6 &&
+        a.y < b.y + b.w - 0.6 && a.y + a.w > b.y + 0.6 &&
+        a.z < b.z + b.h - 0.6 && a.z + a.h > b.z + 0.6
+      );
+
+      const calcSup = (cand, placed) => {
+        if (cand.z <= 0.5) return 1;
+        let area = 0;
+        for (const p of placed) {
+          if (Math.abs((p.z + p.h) - cand.z) <= 1.5) area += overlapArea2D(cand, p);
+        }
+        return area / (cand.l * cand.w);
+      };
+
+      const getRots = (s) => {
+        const r = [{ l: s.l, w: s.w, h: s.h, angle: 0 }, { l: s.w, w: s.l, h: s.h, angle: 90 }];
+        if (allow6Way) {
+          r.push(
+            { l: s.l, w: s.h, h: s.w, angle: 0 }, { l: s.h, w: s.l, h: s.w, angle: 90 },
+            { l: s.w, w: s.h, h: s.l, angle: 0 }, { l: s.h, w: s.w, h: s.l, angle: 90 }
+          );
+        }
+        const seen = new Set();
+        return r.filter(x => { const k = `${x.l}_${x.w}_${x.h}`; if (seen.has(k)) return false; seen.add(k); return true; });
+      };
+
+      const placed = [];
+      let eps = [{ x: 0, y: 0, z: 0 }];
+      let curWeight = 0;
+
+      const addEP = (x, y, z) => {
+        if (x < 0 || y < 0 || z < 0 || x >= L - 20 || y >= W - 20 || z >= effH - 20) return;
+        for (const ep of eps) {
+          if (Math.abs(ep.x - x) < 4 && Math.abs(ep.y - y) < 4 && Math.abs(ep.z - z) < 4) return;
+        }
+        eps.push({ x, y, z });
+      };
+
+      for (const s of expanded) {
+        if (curWeight + s.weight > maxWeight + 0.01) continue;
+        const rots = getRots(s);
+        eps.sort((a, b) => (a.z - b.z) || (a.y - b.y) || (a.x - b.x));
+
+        let best = null, bestSc = Infinity;
+        for (const ep of eps) {
+          if (best && ep.z > best.z + 60) break;
+          for (const r of rots) {
+            if (ep.x + r.l > L + 0.1 || ep.y + r.w > W + 0.1 || ep.z + r.h > effH + 0.1) continue;
+            const cand = { x: ep.x, y: ep.y, z: ep.z, l: r.l, w: r.w, h: r.h, angle: r.angle };
+            let hit = false;
+            for (const p of placed) { if (overlaps3D(cand, p)) { hit = true; break; } }
+            if (hit) continue;
+            const sup = calcSup(cand, placed);
+            if (sup < 0.70) continue;
+            const sc = ep.z * 110 + (ep.x + ep.y) * 0.6 - sup * 200;
+            if (sc < bestSc) { bestSc = sc; best = cand; }
+          }
+        }
+
+        if (best) {
+          placed.push({
+            id: placed.length + 1, layer: 1,
+            sku: s.sku, name: s.name, color: s.color, weight: s.weight,
+            ...best
+          });
+          curWeight += s.weight;
+          addEP(best.x + best.l, best.y, best.z);
+          addEP(best.x, best.y + best.w, best.z);
+          addEP(best.x, best.y, best.z + best.h);
+          if (eps.length > 220) eps = eps.slice(0, 170);
+        }
+      }
+
+      // 按 Z 坐标自动归并逻辑层号
+      const zVals = Array.from(new Set(placed.map(b => Math.round(b.z)))).sort((a, b) => a - b);
+      const clusters = [];
+      zVals.forEach(z => { if (!clusters.length || z - clusters[clusters.length - 1] > 45) clusters.push(z); });
+      placed.forEach(b => {
+        let li = 1;
+        for (let i = 0; i < clusters.length; i++) { if (b.z >= clusters[i] - 5) li = i + 1; }
+        b.layer = li;
+      });
+
+      const layersCount = Math.max(1, placed.reduce((m, b) => Math.max(m, b.layer), 0));
+      const baseCount = placed.filter(b => b.layer === 1).length;
+      const maxH = placed.reduce((m, b) => Math.max(m, b.z + b.h), 0);
+      const volUtil = (placed.reduce((s, b) => s + b.l * b.w * b.h, 0) / (L * W * effH)) * 100;
+      const mechanics = evalInterlockAndMechanics(placed, L, W);
+
+      const workerGuide = `多品 3D 混装已按「重货/大箱优先铺底、轻货置顶」原则规划，所有上层箱体底面支撑率均 ≥ 70%。请依次点击下方「第1层 / 第2层...」按图码放。`;
+
+      return [{
+        id: 'multi_ep', mode: 'multi', name: '多品 3D 混装', fullName: '重力优先 3D 极端点混装',
+        boxes: placed, maxCap: placed.length, reqQty: totalReq, perLayer: baseCount,
+        layersCount, maxHeight: maxH, volUtil, mechanics, workerGuide, score: 100
+      }];
+    }
+
+    // =========================================================================
+    // 7. 触发优化计算与结果视图渲染
+    // =========================================================================
+    function calculateOptimalPallet() {
+      if (!state.taskQueue.length) {
+        showToast('请先扫描或添加至少 1 个货物', 'warn');
+        return;
+      }
+
+      if (state.taskQueue.length === 1) {
+        const q = state.taskQueue[0];
+        const sku = state.skuDB.find(s => s.id === q.skuId);
+        if (!sku) return;
+        const plans = solveSingleSkuPlans(sku, q.qty);
+        let bestIdx = 0;
+        for (let i = 1; i < plans.length; i++) {
+          if (plans[i].score > plans[bestIdx].score) bestIdx = i;
+        }
+        state.plans = plans;
+        state.activePlanIdx = bestIdx;
+      } else {
+        state.plans = solveMultiSkuPlan(state.taskQueue);
+        state.activePlanIdx = 0;
+      }
+
+      state.activeBpLayer = 1;
+      document.getElementById('result-section').classList.remove('hidden');
+      renderActiveResult();
+
+      // 自动平滑滚动到结果区
+      setTimeout(() => {
+        document.getElementById('result-section').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 80);
+    }
+
+    function selectSingleComparePlan(idx) {
+      state.activePlanIdx = idx;
+      state.activeBpLayer = 1;
+      renderActiveResult();
+    }
+
+    function renderActiveResult() {
+      const plan = state.plans[state.activePlanIdx];
+      if (!plan) return;
+
+      document.getElementById('res-algo-title').textContent = `最优推荐：${plan.fullName}`;
+      document.getElementById('res-grade-badge').textContent = plan.mechanics.grade;
+
+      // 核心 KPI
+      document.getElementById('kpi-boxes').textContent = plan.boxes.length;
+      document.getElementById('kpi-perlayer-label').textContent = plan.mode === 'single' ? '每层箱数' : '底层箱数';
+      document.getElementById('kpi-perlayer').textContent = plan.perLayer;
+      document.getElementById('kpi-layers').textContent = plan.layersCount;
+      document.getElementById('kpi-height').textContent = `${Math.round(plan.maxHeight)} mm`;
+      document.getElementById('kpi-vol').textContent = `${plan.volUtil.toFixed(1)}%`;
+      document.getElementById('kpi-weight').textContent = `${plan.mechanics.totalMass.toFixed(1)} kg`;
+      document.getElementById('res-worker-guide').textContent = plan.workerGuide;
+
+      // 智能溢出 / 可加码诊断横幅
+      const diag = document.getElementById('res-diagnosis-banner');
+      if (plan.boxes.length === 0) {
+        diag.className = 'rounded-xl p-3 text-xs font-bold leading-relaxed border bg-rose-50 border-rose-200 text-rose-800';
+        diag.textContent = '❌ 无法码放：货物尺寸或重量超出当前托盘限制，请检查「托盘设置」。';
+      } else if (plan.mode === 'single') {
+        if (plan.reqQty > plan.maxCap) {
+          const rem = plan.reqQty - plan.maxCap;
+          const totalPallets = Math.ceil(plan.reqQty / plan.maxCap);
+          diag.className = 'rounded-xl p-3 text-xs font-bold leading-relaxed border bg-amber-50 border-amber-300 text-amber-900';
+          diag.textContent = `⚠️ 超出单托上限：第 1 托最多码 ${plan.maxCap} 箱，剩余 ${rem} 箱需另起第 2 托（共需 ${totalPallets} 托）`;
+        } else {
+          const extra = plan.maxCap - plan.reqQty;
+          diag.className = 'rounded-xl p-3 text-xs font-bold leading-relaxed border bg-emerald-50 border-emerald-300 text-emerald-900';
+          diag.textContent = extra > 0
+            ? `✅ 1 托可全部装完！当前排布还可继续加码 ${extra} 箱（单托极限 ${plan.maxCap} 箱）`
+            : `✅ 刚好装满整整 1 托（${plan.maxCap} 箱），空间已达极限！`;
+        }
+      } else {
+        const rem = plan.reqQty - plan.boxes.length;
+        if (rem > 0) {
+          diag.className = 'rounded-xl p-3 text-xs font-bold leading-relaxed border bg-amber-50 border-amber-300 text-amber-900';
+          diag.textContent = `⚠️ 超出单托上限：第 1 托已码 ${plan.boxes.length} 箱，剩余 ${rem} 箱装不下需另起第 2 托`;
+        } else {
+          diag.className = 'rounded-xl p-3 text-xs font-bold leading-relaxed border bg-emerald-50 border-emerald-300 text-emerald-900';
+          diag.textContent = `✅ 1 托可全部装完所有 ${plan.reqQty} 箱多品货物！`;
+        }
+      }
+
+      // 单品 3 策略对比胶囊
+      const cmpWrap = document.getElementById('res-algo-compare');
+      if (plan.mode === 'single' && state.plans.length > 1) {
+        cmpWrap.classList.remove('hidden');
+        document.getElementById('res-algo-pills').innerHTML = state.plans.map((p, i) => `
+          <button onclick="selectSingleComparePlan(${i})"
+                  class="py-2 px-1.5 rounded-xl border text-center transition ${i === state.activePlanIdx
+                    ? 'bg-blue-600 border-blue-600 text-white shadow-sm'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'}">
+            <div class="text-[11px] font-extrabold">${p.name}</div>
+            <div class="text-[10px] font-mono-num mt-0.5 ${i === state.activePlanIdx ? 'text-blue-100' : 'text-slate-500'}">极${p.maxCap}箱 · ${p.perLayer}/层</div>
+          </button>
+        `).join('');
+      } else {
+        cmpWrap.classList.add('hidden');
+      }
+
+      // 渲染 2D 蓝图层选择器
+      renderBlueprintLayerPills(plan);
+      draw2DBlueprint();
+    }
+
+    // =========================================================================
+    // 8. 轻量级 2D 俯视施工蓝图 (HTML5 Canvas，低配安卓 0 卡顿)
+    // =========================================================================
+    function renderBlueprintLayerPills(plan) {
+      const container = document.getElementById('bp-layer-pills');
+      const legendEl = document.getElementById('bp-sku-legend');
+
+      if (plan.mode === 'single') {
+        legendEl.classList.add('hidden');
+        const pills = [{ layer: 1, label: '奇数层 (第1/3/5层)' }];
+        if (plan.layersCount >= 2) pills.push({ layer: 2, label: '偶数层 (第2/4/6层)' });
+        container.innerHTML = pills.map(p => `
+          <button onclick="selectBpLayer(${p.layer})"
+                  class="shrink-0 h-9 px-3.5 rounded-xl text-xs font-bold border transition ${state.activeBpLayer === p.layer
+                    ? 'bg-blue-600 border-blue-600 text-white'
+                    : 'bg-slate-100 border-slate-200 text-slate-600'}">
+            ${p.label}
+          </button>
+        `).join('');
+      } else {
+        const pills = [];
+        for (let i = 1; i <= plan.layersCount; i++) pills.push({ layer: i, label: `第 ${i} 层` });
+        container.innerHTML = pills.map(p => `
+          <button onclick="selectBpLayer(${p.layer})"
+                  class="shrink-0 h-9 px-3.5 rounded-xl text-xs font-bold border transition ${state.activeBpLayer === p.layer
+                    ? 'bg-blue-600 border-blue-600 text-white'
+                    : 'bg-slate-100 border-slate-200 text-slate-600'}">
+            ${p.label}
+          </button>
+        `).join('');
+
+        // 多品图例
+        const map = {};
+        plan.boxes.forEach(b => {
+          if (!map[b.sku]) map[b.sku] = { name: b.name, color: b.color, cnt: 0 };
+          map[b.sku].cnt++;
+        });
+        legendEl.classList.remove('hidden');
+        legendEl.innerHTML = Object.values(map).map(m => `
+          <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-[11px] font-bold text-slate-700">
+            <span class="w-2.5 h-2.5 rounded-sm" style="background:${m.color}"></span>
+            ${m.name} (${m.cnt}箱)
+          </span>
+        `).join('');
+      }
+    }
+
+    function selectBpLayer(layerIdx) {
+      state.activeBpLayer = layerIdx;
+      renderBlueprintLayerPills(state.plans[state.activePlanIdx]);
+      draw2DBlueprint();
+    }
+
+    function draw2DBlueprint() {
+      const plan = state.plans[state.activePlanIdx];
+      const canvas = document.getElementById('blueprint-canvas');
+      if (!plan || !canvas) return;
+
+      const rect = canvas.parentElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      const cw = rect.width, ch = rect.height;
+      ctx.clearRect(0, 0, cw, ch);
+
+      const { L, W } = state.settings;
+      const padL = 30, padT = 22, padR = 14, padB = 14;
+      const availW = cw - padL - padR, availH = ch - padT - padB;
+      const scale = Math.min(availW / L, availH / W);
+      const drawW = L * scale, drawH = W * scale;
+      const ox = padL + (availW - drawW) / 2;
+      const oy = padT + (availH - drawH) / 2;
+
+      // 托盘底板与 200mm 网格
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(ox, oy, drawW, drawH);
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1;
+      for (let gx = 200; gx < L; gx += 200) {
+        const px = ox + gx * scale;
+        ctx.beginPath(); ctx.moveTo(px, oy); ctx.lineTo(px, oy + drawH); ctx.stroke();
+      }
+      for (let gy = 200; gy < W; gy += 200) {
+        const py = oy + gy * scale;
+        ctx.beginPath(); ctx.moveTo(ox, py); ctx.lineTo(ox + drawW, py); ctx.stroke();
+      }
+
+      // 托盘外框
+      ctx.strokeStyle = '#0F172A';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(ox, oy, drawW, drawH);
+
+      // 尺寸标注
+      ctx.fillStyle = '#475569';
+      ctx.font = '700 10px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`长 L = ${L} mm`, ox + drawW / 2, oy - 7);
+      ctx.save();
+      ctx.translate(ox - 10, oy + drawH / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(`宽 W = ${W} mm`, 0, 0);
+      ctx.restore();
+
+      const layerBoxes = plan.boxes.filter(b => b.layer === state.activeBpLayer);
+
+      layerBoxes.forEach(b => {
+        const bx = ox + b.x * scale;
+        const by = oy + b.y * scale;
+        const bw = b.l * scale;
+        const bh = b.w * scale;
+
+        // 单品按朝向区分色块，多品按料号区分色块
+        ctx.fillStyle = plan.mode === 'single'
+          ? (b.angle === 0 ? '#DBEAFE' : '#FEF3C7')
+          : b.color;
+        ctx.globalAlpha = plan.mode === 'single' ? 1 : 0.85;
+        ctx.fillRect(bx + 1, by + 1, Math.max(1, bw - 2), Math.max(1, bh - 2));
+        ctx.globalAlpha = 1;
+
+        ctx.strokeStyle = plan.mode === 'single'
+          ? (b.angle === 0 ? '#1D4ED8' : '#B45309')
+          : '#0F172A';
+        ctx.lineWidth = 1.3;
+        ctx.strokeRect(bx + 1, by + 1, Math.max(1, bw - 2), Math.max(1, bh - 2));
+
+        if (bw > 30 && bh > 20) {
+          ctx.fillStyle = plan.mode === 'single' ? '#0F172A' : '#FFFFFF';
+          ctx.font = '700 9px "JetBrains Mono", monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${Math.round(b.l)}×${Math.round(b.w)}`, bx + bw / 2, by + bh / 2 - (bh > 32 ? 5 : 0));
+          if (bh > 32) {
+            ctx.font = '600 8.5px Inter, sans-serif';
+            ctx.fillText(b.angle === 0 ? '横0°' : '竖90°', bx + bw / 2, by + bh / 2 + 6);
+          }
+        }
+      });
+
+      // 重心红十字标记
+      const cog = plan.mechanics.cog;
+      if (cog && layerBoxes.length) {
+        const cx = ox + cog.x * scale;
+        const cy = oy + cog.y * scale;
+        ctx.strokeStyle = '#E11D48';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 8, cy); ctx.lineTo(cx + 8, cy);
+        ctx.moveTo(cx, cy - 8); ctx.lineTo(cx, cy + 8);
+        ctx.stroke();
+        ctx.fillStyle = '#E11D48';
+        ctx.beginPath(); ctx.arc(cx, cy, 3.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // =========================================================================
+    // 9. 按需加载 3D 预览弹窗 (关闭即彻底释放 Three.js 资源，保护安卓内存)
+    // =========================================================================
+    let tScene = null, tCamera = null, tRenderer = null, tRafId = null;
+    let tBoxMeshes = [];
+    let tOrbit = { theta: Math.PI / 4, phi: Math.PI / 3.2, radius: 2.8, targetY: 0.65 };
+    let tPointers = { active: false, x: 0, y: 0, pinchDist: 0 };
+
+    function open3DModal() {
+      const plan = state.plans[state.activePlanIdx];
+      if (!plan || !plan.boxes.length) { showToast('当前没有可展示的 3D 数据', 'warn'); return; }
+      if (typeof THREE === 'undefined') { showToast('Three.js 库未加载，无法打开 3D 预览', 'error'); return; }
+
+      const modal = document.getElementById('modal-3d');
+      modal.classList.remove('hidden');
+
+      const slider = document.getElementById('three-layer-slider');
+      slider.max = plan.layersCount;
+      slider.value = plan.layersCount;
+      document.getElementById('three-layer-label').textContent = `第 1~${plan.layersCount} 层`;
+
+      requestAnimationFrame(() => initMobile3D(plan));
+    }
+
+    function initMobile3D(plan) {
+      disposeMobile3D();
+      const wrap = document.getElementById('three-canvas-wrap');
+      const w = wrap.clientWidth || 380;
+      const h = wrap.clientHeight || 480;
+
+      tScene = new THREE.Scene();
+      tCamera = new THREE.PerspectiveCamera(44, w / h, 0.05, 30);
+      tRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'low-power' });
+      tRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      tRenderer.setSize(w, h);
+      wrap.appendChild(tRenderer.domElement);
+
+      tScene.add(new THREE.AmbientLight(0xffffff, 0.72));
+      const dl = new THREE.DirectionalLight(0xffffff, 0.75);
+      dl.position.set(2.5, 4.5, 3.0);
+      tScene.add(dl);
+      const rl = new THREE.DirectionalLight(0x93c5fd, 0.35);
+      rl.position.set(-2.5, 2.0, -2.5);
+      tScene.add(rl);
+
+      const L = state.settings.L / 1000;
+      const W = state.settings.W / 1000;
+      const effH = getNetHeight() / 1000;
+      const pH = 0.14;
+
+      // 托盘底板
+      const pMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(L, pH, W),
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 })
+      );
+      pMesh.position.set(0, -pH / 2, 0);
+      tScene.add(pMesh);
+
+      // 限高红框
+      const limEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(L, effH, W));
+      const limLine = new THREE.LineSegments(limEdges, new THREE.LineBasicMaterial({ color: 0xf43f5e, opacity: 0.65, transparent: true }));
+      limLine.position.set(0, effH / 2, 0);
+      tScene.add(limLine);
+
+      // 箱体渲染
+      tBoxMeshes = [];
+      const gap = 0.005;
+      plan.boxes.forEach(b => {
+        const geo = new THREE.BoxGeometry(Math.max(0.01, b.l / 1000 - gap), Math.max(0.01, b.h / 1000 - gap), Math.max(0.01, b.w / 1000 - gap));
+        const col = plan.mode === 'single' ? (b.angle === 0 ? 0x3b82f6 : 0xf59e0b) : new THREE.Color(b.color);
+        const mat = new THREE.MeshStandardMaterial({ color: col, roughness: 0.55 });
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set((b.x + b.l / 2) / 1000 - L / 2, (b.z + b.h / 2) / 1000, (b.y + b.w / 2) / 1000 - W / 2);
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x0f172a, opacity: 0.45, transparent: true })));
+        mesh.userData = { layer: b.layer };
+        tScene.add(mesh);
+        tBoxMeshes.push(mesh);
+      });
+
+      tOrbit = { theta: Math.PI / 4, phi: Math.PI / 3.2, radius: Math.max(L, W, effH) * 1.9, targetY: effH * 0.42 };
+      update3DCameraPos();
+      bind3DTouchEvents(tRenderer.domElement);
+
+      const loop = () => {
+        tRafId = requestAnimationFrame(loop);
+        if (tRenderer && tScene && tCamera) tRenderer.render(tScene, tCamera);
+      };
+      loop();
+    }
+
+    function update3DCameraPos() {
+      if (!tCamera) return;
+      const { theta, phi, radius, targetY } = tOrbit;
+      tCamera.position.set(
+        radius * Math.sin(phi) * Math.cos(theta),
+        targetY + radius * Math.cos(phi),
+        radius * Math.sin(phi) * Math.sin(theta)
+      );
+      tCamera.lookAt(0, targetY, 0);
+    }
+
+    function bind3DTouchEvents(dom) {
+      dom.addEventListener('mousedown', e => { tPointers.active = true; tPointers.x = e.clientX; tPointers.y = e.clientY; });
+      dom.addEventListener('mousemove', e => {
+        if (!tPointers.active) return;
+        tOrbit.theta -= (e.clientX - tPointers.x) * 0.01;
+        tOrbit.phi = Math.max(0.15, Math.min(Math.PI / 2 - 0.05, tOrbit.phi - (e.clientY - tPointers.y) * 0.01));
+        tPointers.x = e.clientX; tPointers.y = e.clientY;
+        update3DCameraPos();
+      });
+      window.addEventListener('mouseup', () => { tPointers.active = false; });
+      dom.addEventListener('wheel', e => {
+        e.preventDefault();
+        zoom3D(e.deltaY * 0.002);
+      }, { passive: false });
+
+      // 移动端触摸拖拽与双指捏合缩放
+      dom.addEventListener('touchstart', e => {
+        if (e.touches.length === 1) {
+          tPointers.active = true;
+          tPointers.x = e.touches[0].clientX;
+          tPointers.y = e.touches[0].clientY;
+        } else if (e.touches.length === 2) {
+          tPointers.active = false;
+          tPointers.pinchDist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+        }
+      }, { passive: true });
+
+      dom.addEventListener('touchmove', e => {
+        e.preventDefault();
+        if (e.touches.length === 1 && tPointers.active) {
+          tOrbit.theta -= (e.touches[0].clientX - tPointers.x) * 0.012;
+          tOrbit.phi = Math.max(0.15, Math.min(Math.PI / 2 - 0.05, tOrbit.phi - (e.touches[0].clientY - tPointers.y) * 0.012));
+          tPointers.x = e.touches[0].clientX;
+          tPointers.y = e.touches[0].clientY;
+          update3DCameraPos();
+        } else if (e.touches.length === 2) {
+          const dist = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+          const delta = (tPointers.pinchDist - dist) * 0.01;
+          tPointers.pinchDist = dist;
+          zoom3D(delta);
+        }
+      }, { passive: false });
+    }
+
+    function zoom3D(delta) {
+      tOrbit.radius = Math.max(1.2, Math.min(6.5, tOrbit.radius + delta));
+      update3DCameraPos();
+    }
+
+    function reset3DCamera() {
+      const effH = getNetHeight() / 1000;
+      tOrbit = { theta: Math.PI / 4, phi: Math.PI / 3.2, radius: 2.8, targetY: effH * 0.42 };
+      update3DCameraPos();
+    }
+
+    function update3DLayerVisibility() {
+      const maxL = Number(document.getElementById('three-layer-slider').value);
+      document.getElementById('three-layer-label').textContent = maxL === 1 ? '仅第 1 层' : `第 1~${maxL} 层`;
+      tBoxMeshes.forEach(m => { m.visible = m.userData.layer <= maxL; });
+    }
+
+    function disposeMobile3D() {
+      if (tRafId) { cancelAnimationFrame(tRafId); tRafId = null; }
+      if (tScene) {
+        tScene.traverse(obj => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) {
+            if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+            else obj.material.dispose();
+          }
+        });
+      }
+      if (tRenderer) {
+        tRenderer.dispose();
+        if (tRenderer.domElement && tRenderer.domElement.parentNode) {
+          tRenderer.domElement.parentNode.removeChild(tRenderer.domElement);
+        }
+      }
+      tScene = null; tCamera = null; tRenderer = null; tBoxMeshes = [];
+    }
+
+    function close3DModal() {
+      disposeMobile3D();
+      document.getElementById('modal-3d').classList.add('hidden');
+    }
+
+    // =========================================================================
+    // 10. Tab 2: 离线料号库管理、快速建档与 Excel (.xlsx) 导入导出
+    // =========================================================================
+    function renderDbList() {
+      const el = document.getElementById('db-sku-list');
+      const kw = (document.getElementById('db-search-input').value || '').trim().toLowerCase();
+      document.getElementById('db-total-badge').textContent = `${state.skuDB.length} 条`;
+
+      const filtered = state.skuDB.filter(s =>
+        !kw || s.barcode.toLowerCase().includes(kw) || s.sku.toLowerCase().includes(kw) || s.name.toLowerCase().includes(kw)
+      );
+
+      if (!filtered.length) {
+        el.innerHTML = '<div class="bg-white rounded-2xl p-6 text-center text-xs text-slate-400 border border-slate-200">未找到匹配的料号</div>';
+        return;
+      }
+
+      el.innerHTML = filtered.map(s => `
+        <div class="bg-white rounded-2xl p-3 border border-slate-200/90 shadow-2xs flex items-center justify-between gap-2">
+          <div class="flex items-start gap-2.5 min-w-0">
+            <span class="w-3.5 h-3.5 rounded-md mt-1 shrink-0" style="background:${s.color}"></span>
+            <div class="min-w-0">
+              <div class="text-sm font-extrabold text-slate-900 truncate">${s.name}</div>
+              <div class="text-[11px] font-mono-num text-slate-500 mt-0.5">${s.sku} · ${s.barcode}</div>
+              <div class="text-[11px] font-mono-num font-bold text-blue-700 mt-0.5">${s.l}×${s.w}×${s.h} mm · ${s.weight} kg</div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button onclick="openSkuModal('edit', { id: '${s.id}' })" class="h-9 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700">编辑</button>
+            <button onclick="askDeleteSku('${s.id}')" class="h-9 px-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-xs font-bold text-rose-600">删</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function openSkuModal(mode, payload = {}) {
+      document.getElementById('sm-mode').value = mode;
+      const title = document.getElementById('sku-modal-title');
+      const sub = document.getElementById('sku-modal-sub');
+
+      if (mode === 'edit') {
+        const item = state.skuDB.find(s => s.id === payload.id);
+        if (!item) return;
+        title.textContent = '编辑料号规格';
+        sub.textContent = '修改后立即同步至本地数据库';
+        document.getElementById('sm-id').value = item.id;
+        document.getElementById('sm-barcode').value = item.barcode;
+        document.getElementById('sm-sku').value = item.sku;
+        document.getElementById('sm-name').value = item.name;
+        document.getElementById('sm-l').value = item.l;
+        document.getElementById('sm-w').value = item.w;
+        document.getElementById('sm-h').value = item.h;
+        document.getElementById('sm-weight').value = item.weight;
+      } else {
+        const isUnknown = mode === 'unknown';
+        title.textContent = isUnknown ? '未找到该料号 — 快速建档' : '手动新增料号';
+        sub.textContent = '录入一次后永久保存在本机，下次扫码秒识别';
+        document.getElementById('sm-id').value = '';
+        document.getElementById('sm-barcode').value = payload.barcode || `69012345${Math.floor(10000 + Math.random() * 89999)}`;
+        document.getElementById('sm-sku').value = payload.barcode ? `SKU-${String(payload.barcode).slice(-4)}` : `SKU-NEW-${state.skuDB.length + 1}`;
+        document.getElementById('sm-name').value = '';
+        document.getElementById('sm-l').value = 400;
+        document.getElementById('sm-w').value = 300;
+        document.getElementById('sm-h').value = 250;
+        document.getElementById('sm-weight').value = 12.0;
+      }
+
+      document.getElementById('sku-modal').classList.remove('hidden');
+    }
+
+    function closeSkuModal() {
+      document.getElementById('sku-modal').classList.add('hidden');
+    }
+
+    function saveSkuModal() {
+      const mode = document.getElementById('sm-mode').value;
+      const id = document.getElementById('sm-id').value;
+      const barcode = document.getElementById('sm-barcode').value.trim();
+      const sku = document.getElementById('sm-sku').value.trim() || barcode;
+      const name = document.getElementById('sm-name').value.trim() || sku;
+      const l = Math.max(50, Number(document.getElementById('sm-l').value) || 0);
+      const w = Math.max(50, Number(document.getElementById('sm-w').value) || 0);
+      const h = Math.max(50, Number(document.getElementById('sm-h').value) || 0);
+      const weight = Math.max(0.1, Number(document.getElementById('sm-weight').value) || 0);
+
+      if (!barcode || l <= 0 || w <= 0 || h <= 0) {
+        showToast('请填写完整的条码与有效长宽高', 'error');
+        return;
+      }
+
+      if (mode === 'edit') {
+        const target = state.skuDB.find(s => s.id === id);
+        if (target) Object.assign(target, { barcode, sku, name, l, w, h, weight });
+        showToast(`已更新料号：${name}`, 'success');
+      } else {
+        const newItem = {
+          id: `sku_${Date.now()}`,
+          barcode, sku, name, l, w, h, weight,
+          color: SKU_PALETTE[state.skuDB.length % SKU_PALETTE.length]
+        };
+        state.skuDB.unshift(newItem);
+        if (mode === 'unknown') {
+          addSkuToQueue(newItem.id);
+        }
+        showToast(`已建档并保存：${name}`, 'success');
+      }
+
+      saveSkuDB();
+      closeSkuModal();
+      updateTopPalletBar();
+      renderSimScanChips();
+      renderDbList();
+      renderTaskQueue();
+    }
+
+    function askDeleteSku(id) {
+      const item = state.skuDB.find(s => s.id === id);
+      if (!item) return;
+      openConfirmModal('删除料号', `确定从本机料号库删除「${item.name} (${item.barcode})」吗？`, () => {
+        state.skuDB = state.skuDB.filter(s => s.id !== id);
+        state.taskQueue = state.taskQueue.filter(q => q.skuId !== id);
+        saveSkuDB();
+        updateTopPalletBar();
+        renderSimScanChips();
+        renderDbList();
+        renderTaskQueue();
+        showToast('已删除该料号', 'info');
+      });
+    }
+
+    function handleExcelImport(e) {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      if (typeof XLSX === 'undefined') { showToast('Excel 解析库未加载，请检查网络', 'error'); return; }
+
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        try {
+          const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+          const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+          if (!rows.length) { showToast('Excel 表格为空', 'error'); return; }
+
+          const headers = Object.keys(rows[0]);
+          const findCol = (regs) => {
+            for (const r of regs) { const hit = headers.find(h => r.test(String(h).trim())); if (hit) return hit; }
+            return null;
+          };
+
+          const colBarcode = findCol([/^(条码|条形码|69码|barcode|ean|upc)/i, /(条码|barcode)/i]);
+          const colSku     = findCol([/^(料号|sku|编码|货号|型号|code)/i, /(料号|sku)/i]);
+          const colName    = findCol([/^(名称|品名|货物名称|name|desc)/i, /(名|品名)/i]);
+          const colL       = findCol([/^(长|长度|箱长|l|length)(\s|\(|（|\/|$)/i, /(长)/i]);
+          const colW       = findCol([/^(宽|宽度|箱宽|w|width)(\s|\(|（|\/|$)/i, /(宽)/i]);
+          const colH       = findCol([/^(高|高度|箱高|h|height)(\s|\(|（|\/|$)/i, /(高)/i]);
+          const colWt      = findCol([/^(重量|单重|毛重|weight|wt)/i, /(重|kg)/i]);
+
+          if (!colL || !colW || !colH) {
+            showToast('表头识别失败：请确保包含「长、宽、高」列', 'error');
+            return;
+          }
+
+          const mode = document.querySelector('input[name="excel-mode"]:checked').value;
+          const imported = [];
+          rows.forEach((r, idx) => {
+            const l = Math.round(parseFloat(String(r[colL]).replace(/[^\d.]/g, '')));
+            const w = Math.round(parseFloat(String(r[colW]).replace(/[^\d.]/g, '')));
+            const h = Math.round(parseFloat(String(r[colH]).replace(/[^\d.]/g, '')));
+            if (!l || !w || !h || l <= 0 || w <= 0 || h <= 0) return;
+
+            const sku = colSku && String(r[colSku]).trim() ? String(r[colSku]).trim() : `SKU-${idx + 1}`;
+            const barcode = colBarcode && String(r[colBarcode]).trim() ? String(r[colBarcode]).trim() : sku;
+            const name = colName && String(r[colName]).trim() ? String(r[colName]).trim() : sku;
+            const wtRaw = colWt ? parseFloat(String(r[colWt]).replace(/[^\d.]/g, '')) : 10;
+
+            imported.push({
+              id: `imp_${Date.now()}_${idx}`,
+              barcode, sku, name, l, w, h,
+              weight: isFinite(wtRaw) && wtRaw > 0 ? Math.round(wtRaw * 10) / 10 : 10,
+              color: SKU_PALETTE[idx % SKU_PALETTE.length]
+            });
+          });
+
+          if (!imported.length) { showToast('未解析到有效尺寸数据', 'error'); return; }
+
+          if (mode === 'replace') {
+            state.skuDB = imported;
+          } else {
+            imported.forEach(item => {
+              const exist = state.skuDB.find(s => s.barcode === item.barcode || s.sku === item.sku);
+              if (exist) Object.assign(exist, { name: item.name, l: item.l, w: item.w, h: item.h, weight: item.weight });
+              else state.skuDB.push(item);
+            });
+          }
+
+          saveSkuDB();
+          updateTopPalletBar();
+          renderSimScanChips();
+          renderDbList();
+          showToast(`成功导入 ${imported.length} 条料号主数据！`, 'success');
+        } catch (err) {
+          console.error(err);
+          showToast('Excel 文件解析失败，请确认未加密损坏', 'error');
+        }
+      };
+      reader.readAsArrayBuffer(file);
+    }
+
+    function downloadSkuTemplate() {
+      if (typeof XLSX === 'undefined') { showToast('SheetJS 未加载', 'error'); return; }
+      const data = DEFAULT_SKU_DB.map(s => ({
+        '条码': s.barcode,
+        '料号': s.sku,
+        '名称': s.name,
+        '长(mm)': s.l,
+        '宽(mm)': s.w,
+        '高(mm)': s.h,
+        '重量(kg)': s.weight
+      }));
+      const ws = XLSX.utils.json_to_sheet(data);
+      ws['!cols'] = [{ wch: 16 }, { wch: 14 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 10 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '料号主数据');
+      XLSX.writeFile(wb, '掌上智能码垛_料号库模板.xlsx');
+      showToast('已下载标准 Excel 模板', 'success');
+    }
+
+    // =========================================================================
+    // 11. Tab 3: 托盘设置与环境检测
+    // =========================================================================
+    function renderSettingsUI() {
+      const s = state.settings;
+      document.getElementById('set-l').value = s.L;
+      document.getElementById('set-w').value = s.W;
+      document.getElementById('set-maxh').value = s.maxH;
+      document.getElementById('set-deduct').checked = s.deductPallet;
+      document.getElementById('set-maxw').value = s.maxWeight;
+      document.getElementById('set-6way').checked = s.allow6Way;
+      document.getElementById('set-net-h-tip').textContent = `当前可用净堆高：${getNetHeight()} mm`;
+
+      document.querySelectorAll('.p-preset-btn').forEach(btn => {
+        const active = btn.dataset.p === s.preset;
+        btn.className = active
+          ? 'p-preset-btn h-12 rounded-xl border-2 text-xs font-extrabold transition bg-blue-50 border-blue-600 text-blue-700'
+          : 'p-preset-btn h-12 rounded-xl border-2 text-xs font-bold transition bg-slate-50 border-slate-200 text-slate-600';
+      });
+    }
+
+    function applyPalletPreset(key) {
+      state.settings.preset = key;
+      if (PALLET_PRESETS[key]) {
+        state.settings.L = PALLET_PRESETS[key].L;
+        state.settings.W = PALLET_PRESETS[key].W;
+      }
+      saveSettings();
+      renderSettingsUI();
+      updateTopPalletBar();
+      if (state.taskQueue.length) calculateOptimalPallet();
+    }
+
+    function saveSettingsFromUI(isDimChange) {
+      if (isDimChange) state.settings.preset = 'custom';
+      state.settings.L = Math.max(500, Number(document.getElementById('set-l').value) || 1200);
+      state.settings.W = Math.max(500, Number(document.getElementById('set-w').value) || 1000);
+      state.settings.maxH = Math.max(400, Number(document.getElementById('set-maxh').value) || 1600);
+      state.settings.deductPallet = document.getElementById('set-deduct').checked;
+      state.settings.maxWeight = Math.max(100, Number(document.getElementById('set-maxw').value) || 1500);
+      state.settings.allow6Way = document.getElementById('set-6way').checked;
+
+      saveSettings();
+      renderSettingsUI();
+      updateTopPalletBar();
+      showToast('托盘参数已保存生效', 'success');
+    }
+
+    function askResetDemoData() {
+      openConfirmModal('重置演示数据', '确定恢复默认的 8 条演示料号与标准托盘设置吗？您手动添加的料号将被清除。', () => {
+        state.skuDB = JSON.parse(JSON.stringify(DEFAULT_SKU_DB));
+        state.settings = { ...DEFAULT_SETTINGS };
+        state.taskQueue = [];
+        state.plans = [];
+        saveSkuDB();
+        saveSettings();
+        updateTopPalletBar();
+        renderSimScanChips();
+        renderTaskQueue();
+        renderDbList();
+        renderSettingsUI();
+        document.getElementById('result-section').classList.add('hidden');
+        showToast('已重置为默认演示数据', 'success');
+      });
+    }
+
+    // =========================================================================
+    // 12. 应用初始化
+    // =========================================================================
+    window.onload = function () {
+      loadStorage();
+
+      // 检测是否运行在 Capacitor Android 原生 APK 环境
+      state.isCapacitorNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+      const envText = state.isCapacitorNative ? '运行环境：Android 原生 APK (Capacitor)' : '运行环境：移动浏览器预览模式';
+      document.getElementById('runtime-env-badge').textContent = envText;
+      document.getElementById('env-pill-top').textContent = state.isCapacitorNative ? 'Android APK' : '移动预览版';
+
+      updateTopPalletBar();
+      renderSimScanChips();
+      renderTaskQueue();
+      renderSettingsUI();
+
+      // 监听窗口大小变化，保证 2D Canvas 高清重绘
+      window.addEventListener('resize', () => {
+        if (state.plans.length) draw2DBlueprint();
+      });
+    };
+  </script>
+</body>
+</html>
